@@ -51,7 +51,10 @@ Planet Breakers, each a card linking to the game's page there. HoodFellas
 (hoodfellas.org) joined on 2026-11-19 as the first partner card, linking to
 its game page. It is a mob strategy game with a casino and sportsbook that
 take real money, so its card says 18+ and it has `hideLangs: ["zh"]`, staying
-out of the Chinese hubs as the tokens do.
+out of the Chinese hubs as the tokens do. CrypTok (cryptok.me) joined on 2026-11-28 and
+is first in the row: its card links to the Frunk Store profile there, where
+frunk.store and $Frunk news is posted. It is a crypto social network, so it
+has `hideLangs: ["zh"]` and stays off the app grid.
 
 The referral offer in the footer shows only in the Americas and Europe, going by
 the browser's time zone; a zone that says nothing (UTC) falls back on the

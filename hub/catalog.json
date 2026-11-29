@@ -13,6 +13,15 @@
   ],
   "partners": [
     {
+      "id": "cryptok",
+      "name": "CrypTok",
+      "url": "https://cryptok.me/profile/frunkstore",
+      "icon": "/partners/cryptok.webp",
+      "hideLangs": ["zh"],
+      "tagline": "Follow Frunk.store and $Frunk on CrypTok.",
+      "about": "Our CrypTok profile has frunk.store news, new apps and $Frunk updates. CrypTok is a social network with posts, live streams and crypto tips."
+    },
+    {
       "id": "hodl",
       "name": "HODL",
       "url": "https://hodluntildeath.itch.io/hodl",
