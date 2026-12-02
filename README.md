@@ -54,7 +54,9 @@ take real money, so its card says 18+ and it has `hideLangs: ["zh"]`, staying
 out of the Chinese hubs as the tokens do. CrypTok (cryptok.me) joined on 2026-11-28 and
 is first in the row: its card links to the Frunk Store profile there, where
 frunk.store and $Frunk news is posted. It is a crypto social network, so it
-has `hideLangs: ["zh"]` and stays off the app grid.
+has `hideLangs: ["zh"]` and stays off the app grid. UFO Coin (ufocoin.site)
+joined on 2026-12-01 and now leads the row. It is a Solana meme coin, so its
+card is a plain link-out with `hideLangs: ["zh"]`, also off the app grid.
 
 The referral offer in the footer shows only in the Americas and Europe, going by
 the browser's time zone; a zone that says nothing (UTC) falls back on the

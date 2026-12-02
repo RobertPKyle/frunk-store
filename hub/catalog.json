@@ -13,6 +13,15 @@
   ],
   "partners": [
     {
+      "id": "ufocoin",
+      "name": "UFO Coin",
+      "url": "https://www.ufocoin.site",
+      "icon": "/partners/ufocoin.webp",
+      "hideLangs": ["zh"],
+      "tagline": "A Solana meme coin inspired by UFO disclosure.",
+      "about": "$UFOCOIN is a community-led meme coin on Solana. Its site has a daily Believe Index, a map of UAP sightings, the UFO City experience and a weekly community raffle."
+    },
+    {
       "id": "cryptok",
       "name": "CrypTok",
       "url": "https://cryptok.me/profile/frunkstore",
