@@ -17,6 +17,9 @@
 
 import { fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('openarena');
 
 const $ = id => document.getElementById(id);
 const settings = {

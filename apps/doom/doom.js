@@ -20,6 +20,9 @@ import { fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { phonePanel } from '../_shared/phone.js';
 import { MAX_WAD_FILE, cleanName, findWad, maybeWad } from '../_shared/roms.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('doom');
 
 const FREEDOOM = '0.13.0';
 const FREE = [

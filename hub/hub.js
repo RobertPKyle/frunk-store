@@ -100,6 +100,7 @@ function applyLang() {
   for (const node of document.querySelectorAll('[data-i18n-title]')) node.title = t(node.dataset.i18nTitle);
   document.getElementById('langName').textContent = LANGS.find(([code]) => code === lang)[1];
   tokensLangChanged();
+  renderMember();
   queryInput.placeholder = t('searchLabel');
   fsLabel();
   if (catalog) {
@@ -149,6 +150,30 @@ function inputChip(app) {
 // the car's first screen: just the icon, the name and where it goes. The
 // tagline is the card's tooltip, and a partner's "about" is shown where
 // there is room for it, on its grid card.
+// Apps that come with a membership have a "tier" in the catalog, and a chip
+// saying which until this car has it. The app itself does the locking (the
+// apps' _shared/members.js) and says what this screen has, as it's asked
+// there, on the apps' own origin.
+const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+const TIERS = { basic: 'Basic', full: 'Full' };   // plan names, the same in every language
+const tierRank = tier => Object.keys(TIERS).indexOf(tier);
+let memberTier = store.get('tier', null);
+function lockChip(app) {
+  if (!app.tier || tierRank(memberTier) >= tierRank(app.tier)) return [];
+  const chip = el('span', { class: 'tag lock', 'data-tier': app.tier }, TIERS[app.tier]);
+  chip.insertAdjacentHTML('afterbegin', LOCK);
+  return [chip];
+}
+
+const memberBtn = document.getElementById('memberBtn');
+function renderMember() {
+  const name = TIERS[memberTier];
+  memberBtn.querySelector('span').hidden = !!name;
+  memberBtn.querySelector('b').hidden = !name;
+  memberBtn.querySelector('b').textContent = name ?? '';
+}
+for (const b of [memberBtn, document.getElementById('memberFoot')]) b.addEventListener('click', e => launch('member', e.detail === 0));
+
 const OUT ='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>';
 // A partner with "hideLangs" isn't shown in those languages: HoodFellas,
 // with real-money betting, stays out of the Chinese hubs, as the tokens do.
@@ -323,7 +348,7 @@ function appCard(app) {
     // the badge goes above the title, where it can't cover it in any language
     el('div', { class: 'card-title' }, ...badge(app), el('h2', LONG_WORD.test(name) ? { class: 'long' } : {}, name)),
     el('p', {}, app.url ? partnerAbout(app) : appTagline(app)),
-    el('div', { class: 'tags' }, ...inputChip(app), ...partnerChip(app),
+    el('div', { class: 'tags' }, ...lockChip(app), ...inputChip(app), ...partnerChip(app),
       ...app.tags.filter(tag => CARD_TAGS.includes(tag)).map(tag => el('span', { class: 'tag' }, tagName(tag)))),
   );
   // a partner's card opens its page itself, being a link
@@ -528,7 +553,7 @@ function openApp(id, { push }) {
   slowTimer = setTimeout(() => { slowLoad.hidden = false; }, SLOW_LOAD);
   opened++;
   saveOnClose = false;
-  remember(id);
+  if (!app.unlisted) remember(id);
   stayAwake(app.tags.includes('Game'));
   // focus left on the card behind the app: Enter or Space meant for the game would open it again
   document.activeElement?.blur();
@@ -564,6 +589,16 @@ function closeApp() {
 addEventListener('message', e => {
   if (e.source !== frame.contentWindow || e.origin !== appsOrigin) return;
   if (e.data?.frunk === 'save-on-close') saveOnClose = true;
+  if (e.data?.frunk === 'member' && (e.data.tier === null || Object.hasOwn(TIERS, e.data.tier)) && e.data.tier !== memberTier) {
+    memberTier = e.data.tier;
+    store.set('tier', memberTier);
+    renderMember();
+    renderGrid();
+  }
+  // joining on this device: the membership page, in place of the hub
+  if (e.data?.frunk === 'join' && /^[\w-]{16}$/.test(e.data.lid || '') && catalog.apps.some(a => a.id === e.data.from)) {
+    location.href = `${appsOrigin}/join/?link=${e.data.lid}&from=${e.data.from}`;
+  }
   // Brain Test's score card, opened in place of the hub: the app's frame
   // can't open pages itself
   if (e.data?.frunk === 'share' && /^[\w-]{12}$/.test(e.data.id || '')) {

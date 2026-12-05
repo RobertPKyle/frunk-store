@@ -1,7 +1,7 @@
 // A DOS game in DOSBox, played with the keyboard, a controller or on-screen
-// buttons: the common part of the shareware DOS game apps (Death Rally,
-// Wolfenstein 3D, Commander Keen 1). The engine is em-dosbox compiled to WebAssembly by
-// tools/build-dos.mjs (with tools/elderscrolls/em-dosbox-web.patch), at
+// buttons: the common part of the shareware DOS game apps (Wolfenstein
+// 3D, Commander Keen and others). The engine is em-dosbox compiled to WebAssembly by
+// tools/build-dos.mjs (with tools/dos/em-dosbox-web.patch), at
 // engine/ in the app; the game's files are packed by tools/supertux/pack.mjs
 // into 1 MB blocks at data/<version>/<n>.bin, all fetched before the game
 // starts and kept in IndexedDB (database <id>) for next time.

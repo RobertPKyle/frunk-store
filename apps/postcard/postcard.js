@@ -5,6 +5,7 @@ import { PALETTES, STYLES, drawCard, encode, loadFonts, loadMap, loadRidges } fr
 import { loadForecast } from '../_shared/forecast.js';
 import { qr } from '../_shared/qr.js';
 import { getPlace, herePlace, locationError, pickPlace, savePlace } from '../_shared/place.js';
+import { townAt } from '../_shared/town.js';
 
 const SETTINGS_KEY = 'postcard.settings';
 const LINES = ['Wish you were here', 'Made it!', 'Charging up', 'Camping tonight', 'Road trip!', 'Having a great time', 'Greetings from the road'];
@@ -68,21 +69,23 @@ function changed() {
 }
 
 // The Greetings look needs the map and the poster needs the skyline. Each is
-// fetched only when that look is showing.
+// fetched only when that look is showing. What arrives is dropped only if
+// another spot was chosen meanwhile: choosing the same one again doesn't
+// fetch it again, so it still has to count.
 async function loadAssets() {
-  const key = `${spec.lat.toFixed(2)},${spec.lon.toFixed(2)}`, mine = token;
+  const key = `${spec.lat.toFixed(2)},${spec.lon.toFixed(2)}`;
   if (spec.style === 'g' && mapKey !== key) {
     mapKey = key;
     mapImage = null;
     setStatus('Drawing the map…');
     try {
       const image = await loadMap(+spec.lat.toFixed(2), +spec.lon.toFixed(2));
-      if (mine !== token) return;
+      if (mapKey !== key) return;
       mapImage = image;
       setStatus('');
       redraw();
     } catch (e) {
-      if (mine !== token) return;
+      if (mapKey !== key) return;
       mapKey = '';
       setStatus('Can\'t load the map. The card still works without it.');
     }
@@ -91,11 +94,11 @@ async function loadAssets() {
     ridges = null;
     try {
       const rows = await loadRidges(+spec.lat.toFixed(2), +spec.lon.toFixed(2));
-      if (mine !== token) return;
+      if (ridgesKey !== key) return;
       ridges = rows;
       redraw();
     } catch (e) {
-      if (mine !== token) return;
+      if (ridgesKey !== key) return;
       ridgesKey = '';
     }
   }
@@ -108,18 +111,14 @@ async function loadAssets() {
 async function lookUpNames(p) {
   const list = [];
   if (!/^Here\b/.test(p.name)) list.push(p.name);
-  let area = '';
+  let area = '', ok = false;
   try {
-    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p.lat.toFixed(2)}&lon=${p.lon.toFixed(2)}&zoom=12&accept-language=en`, { signal: AbortSignal.timeout(WAIT) });
-    if (res.ok) {
-      const a = (await res.json()).address || {};
-      const local = a.city || a.town || a.village || a.hamlet || a.municipality || a.suburb;
-      for (const n of [local, a.county, a.state, a.country]) if (n && !list.includes(n)) list.push(n);
-      area = a.state || a.country || '';
-    }
-    return { list: list.filter(n => n.length <= MAX_NAME), area, ok: res.ok };
+    const here = await townAt(p.lat, p.lon);
+    for (const n of [...here.towns, here.area, here.country]) if (n && !list.includes(n)) list.push(n);
+    area = here.area || here.country;
+    ok = true;
   } catch {}
-  return { list: list.filter(n => n.length <= MAX_NAME), area, ok: false };
+  return { list: list.filter(n => n.length <= MAX_NAME), area, ok };
 }
 
 // The same forecast Weather uses (and the same 1 km cell, so often the CDN's

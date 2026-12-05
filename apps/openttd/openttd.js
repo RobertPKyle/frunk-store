@@ -23,6 +23,9 @@
 import { MidiPlayer } from './midi.js';
 import { mbOf, wasmProgress } from '../_shared/engine.js';
 import { fetchChunks, fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('openttd');
 
 // The base sets: [name, tar size, gzipped size]
 const SETS = [['opengfx-8.0', 5396480, 3578953], ['opensfx-1.0.3', 13291520, 11596681], ['openmsx-0.4.2', 798720, 150332]];

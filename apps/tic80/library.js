@@ -8,6 +8,9 @@ import { padMenu } from '../_shared/padmenu.js';
 import { phonePanel } from '../_shared/phone.js';
 import { COVER_H, COVER_W, isCart, readCart } from './cart.js';
 import { allCarts, deleteCart, putCart } from './store.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('tic80');
 
 const $ = id => document.getElementById(id);
 const CRT = 'tic80.crt', LAST = 'tic80.last';

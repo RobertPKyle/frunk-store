@@ -1,25 +1,21 @@
-// Builds the shareware DOS game apps that run in DOSBox: apps/deathrally
-// (Death Rally), apps/wolf3d (Wolfenstein 3D), apps/keen1 (Commander Keen 1),
-// and the games in tools/dos/games/ (Keen 4, Duke Nukem II, Cosmo, Hocus
+// Builds the shareware DOS game apps that run in DOSBox: apps/wolf3d
+// (Wolfenstein 3D), apps/keen1 (Commander Keen 1), and the games in tools/dos/games/ (Keen 4, Duke Nukem II, Cosmo, Hocus
 // Pocus, Rise of the Triad, Blake Stone).
 //
-// - The engine is The Elder Scrolls app's: em-dosbox (DOSBox SVN r4305 ported
-//   to Emscripten, GPL-2.0) at the same pinned commit with
-//   tools/elderscrolls/em-dosbox-web.patch, compiled in Docker
-//   (tools/elderscrolls/Dockerfile, emsdk 4.0.10 with Autotools). It's built
+// - The engine is em-dosbox (DOSBox SVN r4305 ported to Emscripten, GPL-2.0)
+//   at a pinned commit with tools/dos/em-dosbox-web.patch, compiled in Docker
+//   (tools/dos/Dockerfile, emsdk 4.0.10 with Autotools). It's built
 //   once into tools/.dos-build/ and copied to each app's engine/, with the
 //   patched source next to it as em-dosbox-<commit>-web-src.tar.gz, as the
 //   GPL asks.
 // - The games are the shareware episodes as Apogee released them, fetched
 //   from the Internet Archive's copy of Apogee's own FTP server
 //   (ftp.3drealms.com/share/) and checked against their SHA-256:
-//   - Death Rally: 1ral11.zip (v1.1, 1996), whose DRSW11.SHR is a zip of the
-//     game's folder.
 //   - Wolfenstein 3D: 1wolf14.zip (v1.4, 1993), whose W3DSW14.SHR is Apogee's
 //     installer archive (PKWARE implode, tools/dos/apogee.mjs).
 //   - Commander Keen 1: 1keen.zip (v1.31), whose CK1SW131.SHR is the same kind
 //     of archive.
-//   Every file comes out unchanged, as all three licenses ask (they list the
+//   Every file comes out unchanged, as the licenses ask (they list the
 //   files). The zip itself is kept in each app's data/ too, for anyone who
 //   wants the release as it was, and its license text is copied to the app's
 //   folder for the page to link. tools/supertux/pack.mjs packs the game's
@@ -28,7 +24,7 @@
 //
 // More games (one file each, in the same shape) are in tools/dos/games/.
 //
-//   node tools/build-dos.mjs [deathrally] [wolf3d] [keen1] [<game> ...] [--engine | --data]
+//   node tools/build-dos.mjs [wolf3d] [keen1] [<game> ...] [--engine | --data]
 //   (no game: all; --engine: leave data/ as it is; --data: leave engine/)
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -39,11 +35,11 @@ import { unshr } from './dos/apogee.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const work = `${root}tools/.dos-build/`;
-const IMAGE = 'frunk-elderscrolls-emsdk';
+const IMAGE = 'frunk-dos-emsdk';
 
 const EMD_REPO = 'https://github.com/dreamlayers/em-dosbox.git';
 const EMD_COMMIT = 'e1f72dd11513c9ddc6e2a9c1f08ff50581c320f7';   // em-dosbox-svn-sdl2, "Update to DOSBox r4305", 2023-01-06
-const PATCH = `${root}tools/elderscrolls/em-dosbox-web.patch`;
+const PATCH = `${root}tools/dos/em-dosbox-web.patch`;
 
 // Apogee's FTP server as the Internet Archive saved it on 2015-11-30 (the
 // server itself is gone); archive.org's own copy of the same zip second
@@ -57,18 +53,6 @@ const unpackShr = (shr, dir) => (zipDir, out) => {
   }
 };
 const GAMES = {
-  deathrally: {
-    app: 'deathrally', zip: '1ral11.zip', sha256: '4a2c219e1590a4f83199ae416436a8d9fe9899500fdd8bef91b6cea6afa1c31d',
-    urls: [`${FTP}1ral11.zip`, 'https://archive.org/download/1rally/1ral11.zip'],
-    // the game's folder as the installer would make it
-    unpack(zipDir, out) {
-      mkdirSync(`${out}RALLY`);
-      run('unzip', ['-q', '-o', `${zipDir}DRSW11.SHR`, '-d', `${out}RALLY`]);
-    },
-    files: ['DRHELP.EXE', 'ENGINE.BPA', 'IBFILES.BPA', 'LICENSE.TXT', 'MENU.BPA', 'MUSICS.BPA', 'RALLY.EXE', 'RALLY.ICO', 'SETUP.EXE', 'TR4.BPA', 'TR7.BPA', 'TR9.BPA'],
-    dir: 'RALLY',
-    license: 'LICENSE.TXT',
-  },
   wolf3d: {
     app: 'wolf3d', zip: '1wolf14.zip', sha256: 'cb2a2ef7ecef14152c65ff93cc3b84fbd3e8eb0c5c1de41a6fc8cdef559451a8',
     urls: [`${FTP}1wolf14.zip`],
@@ -130,7 +114,7 @@ if (!dataOnly) {
   const tarball = `em-dosbox-${EMD_COMMIT.slice(0, 7)}-web-src.tar.gz`;
   run('tar', ['-czf', `${work}${tarball}`, '--exclude=.git', '-C', work, 'em-dosbox']);
 
-  run('docker', ['build', '-q', '-t', IMAGE, `${root}tools/elderscrolls`]);
+  run('docker', ['build', '-q', '-t', IMAGE, `${root}tools/dos`]);
   run('docker', [
     'run', '--rm', '-u', uid, '-e', 'HOME=/tmp', '-v', `${src}:/src`, '-w', '/src', IMAGE, 'sh', '-c',
     './autogen.sh >/dev/null 2>&1'

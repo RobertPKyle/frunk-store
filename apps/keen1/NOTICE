@@ -12,9 +12,9 @@ Engine (engine/)
   commit e1f72dd11513c9ddc6e2a9c1f08ff50581c320f7, 2023-01-06).
   License: GNU General Public License, version 2 (engine/COPYING).
 
-  This is a modified version of the program, the same build as The Elder
-  Scrolls app's: frunk.store's changes for the browser are in
-  engine/em-dosbox-web.patch (also tools/elderscrolls/em-dosbox-web.patch
+  This is a modified version of the program, the same build in all of
+  frunk.store's DOS games: the changes for the browser are in
+  engine/em-dosbox-web.patch (also tools/dos/em-dosbox-web.patch
   in https://github.com/RobertPKyle/frunk-store, whose tools/build-dos.mjs
   builds it with Emscripten 4.0.10), each change marked "[frunk]". The
   complete patched source the build came from is

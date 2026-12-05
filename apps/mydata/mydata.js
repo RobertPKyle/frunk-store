@@ -9,7 +9,7 @@ import { padMenu, secondTap } from '../_shared/gamepage.js';
 import { phonePanel } from '../_shared/phone.js';
 import { sealPieces, toBase64Url } from '../_shared/transfer.js';
 import { MAX_BACKUP, backupName, pack, readBackup, unpack, writeBackup } from './backup.js';
-import { NAMES, NOTES, cacheKind, idbRule, localKind } from './map.js';
+import { MEMBER, NAMES, NOTES, REMOVED, cacheKind, idbRule, localKind } from './map.js';
 
 const $ = id => document.getElementById(id);
 const KINDS = ['save', 'own', 'data'];
@@ -85,6 +85,7 @@ function add(id, item) {
 function scanLocal() {
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
+    if (MEMBER.test(key)) continue;
     const [id, kind] = localKind(key);
     add(id, { where: 'local', key, kind, bytes: (key.length + (localStorage.getItem(key) || '').length) * 2 });
   }
@@ -188,7 +189,7 @@ const total = a => KINDS.reduce((n, k) => n + a[k].bytes, 0);
 const appName = id => NAMES[id] || id;
 
 function icon(id) {
-  if (id === 'other' || id === 'shared' || !(id in NAMES)) {
+  if (id === 'other' || id === 'shared' || REMOVED.includes(id) || !(id in NAMES)) {
     const n = document.createElement('span');
     n.className = 'noicon';
     n.textContent = id === 'shared' ? '⋯' : '?';

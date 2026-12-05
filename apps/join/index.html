@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Membership · frunk.store</title>
+<meta name="description" content="Open every app on frunk.store: monthly, or by holding $FRUNK.">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="/member/icon.svg">
+<style>
+  :root { --bg: #0b0d10; --card: #15181d; --line: #262b34; --text: #eef1f5; --muted: #99a2b1; --accent: #ffb547; --ok: #8fe0a0; --bad: #ff9f8a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-tap-highlight-color: transparent; }
+  main { max-width: 540px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 27px; line-height: 1.2; letter-spacing: -.015em; margin: 0 0 8px; text-wrap: balance; }
+  h1 b { color: var(--accent); }
+  h2 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; }
+  .lede, .note { color: var(--muted); }
+  .note { font-size: 14px; }
+  section { margin-bottom: 14px; }
+  .card { padding: 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .price { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .price span { font-size: 15px; color: var(--muted); }
+  .price b { font-size: 22px; color: var(--text); }
+  .apps { margin: 6px 0 14px; font-size: 15px; color: #c3cad6; }
+  .btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 54px; margin-top: 10px; padding: 8px 16px; border-radius: 12px;
+         border: 1px solid var(--line); background: #1d2128; color: var(--text); font: inherit; font-weight: 600; text-decoration: none; text-align: center; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: transparent; color: #111418; font-size: 18px; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #screen { margin-bottom: 18px; padding: 12px 14px; border-radius: 12px; background: #1d1a12; border: 1px solid #4a3c1e; font-size: 15px; }
+  #screen b { font-size: 17px; letter-spacing: .08em; }
+  /* stays in sight, as the buttons are far down the page on a phone */
+  #msg { position: sticky; top: 0; z-index: 1; margin: 0 -16px 12px; padding: 10px 16px; background: var(--bg); color: var(--bad); }
+  #msg.ok { color: var(--ok); }
+  #msg:empty { display: none; }
+  form { display: flex; gap: 10px; }
+  input { flex: 1; min-width: 0; min-height: 54px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; letter-spacing: .06em; text-transform: uppercase; }
+  input::placeholder { color: #5f6877; }
+  form .btn { width: auto; margin: 0; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+  .code { display: block; margin: 8px 0 4px; font: 600 22px/1.3 ui-monospace, monospace; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
+  code { overflow-wrap: anywhere; font-size: 13px; color: var(--text); }
+  .note a { color: var(--accent); }
+  details summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="screen" hidden></div>
+  <p id="msg" role="status"></p>
+
+  <div id="plans" hidden>
+    <h1>Open the rest of frunk.store</h1>
+    <p class="lede">Most apps are free and stay free. A membership opens the others and keeps the site going.</p>
+
+    <section class="card" aria-labelledby="basicName">
+      <div class="price"><h2 id="basicName"></h2><span><b id="basicUsd"></b> a month</span></div>
+      <p class="apps" id="basicApps"></p>
+      <button class="btn" type="button" data-plan="basic"></button>
+    </section>
+
+    <section class="card" aria-labelledby="fullName">
+      <div class="price"><h2 id="fullName"></h2><span><b id="fullUsd"></b> a month</span></div>
+      <p class="apps" id="fullApps"></p>
+      <button class="btn primary" type="button" data-plan="full"></button>
+    </section>
+
+    <p class="note">Charged today and then every month until you cancel, plus tax where it applies. Cancel here at any time: your apps stay open to the end of the month you paid for. Months that have started aren't refunded. You pay on Stripe's page, and frunk.store never sees your card. By joining you agree to the <a href="https://frunk.store/terms/">terms</a>; here's the <a href="https://frunk.store/privacy/">privacy page</a>.</p>
+
+    <section class="card" id="hold" aria-labelledby="holdTitle">
+      <h2 id="holdTitle">Or hold $FRUNK</h2>
+      <p class="apps" id="holdText"></p>
+      <div id="wallets"></div>
+      <div id="noWallet" hidden>
+        <a class="btn" id="phantom" href="#">Open in Phantom</a>
+        <a class="btn" id="solflare" href="#">Open in Solflare</a>
+      </div>
+      <p class="note" style="margin-top: 12px">Your wallet signs a message that proves it's yours. It costs nothing, sends no transaction and can't move anything. This page never asks for a recovery phrase.</p>
+      <p class="note">$FRUNK on Solana: <code id="mint"></code></p>
+      <p class="note" style="margin: 0">This isn't financial advice or an offer to invest. Tokens like this are highly risky and can lose all their value.</p>
+    </section>
+
+    <section class="card" aria-labelledby="codeTitle">
+      <h2 id="codeTitle">Already a member?</h2>
+      <p class="apps">Type the member code from the phone you joined on.</p>
+      <form id="codeForm">
+        <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" aria-labelledby="codeTitle">
+        <button class="btn">Sign in</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="member" hidden>
+    <h1>You have <b id="haveName"></b></h1>
+    <p class="lede" id="haveText"></p>
+    <button class="btn primary" type="button" id="openScreen" style="margin: 0 0 14px" hidden>Open the car's screen</button>
+    <a class="btn primary" id="backToHub" style="margin: 0 0 14px" hidden>Back to frunk.store</a>
+
+    <section class="card" id="codeCard" hidden>
+      <h2>Your member code</h2>
+      <span class="code" id="myCode"></span>
+      <p class="note" style="margin: 0">It signs you in on another phone, so keep it to yourself.</p>
+      <button class="btn" type="button" id="copyCode">Copy the code</button>
+    </section>
+
+    <section class="card"><dl id="facts"></dl></section>
+
+    <section>
+      <button class="btn" type="button" id="upgrade" hidden></button>
+      <button class="btn" type="button" id="manage" hidden>Change card or cancel</button>
+      <button class="btn" type="button" id="clear" hidden></button>
+      <button class="btn" type="button" id="signOut">Sign out on this phone</button>
+    </section>
+  </div>
+</main>
+<script type="module" src="join.js"></script>
+</body>
+</html>

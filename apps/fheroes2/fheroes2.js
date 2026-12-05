@@ -24,6 +24,9 @@ import { mbOf } from '../_shared/engine.js';
 import { fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
 import { phonePanel } from '../_shared/phone.js';
 import { MAX_HEROES_FILE, heroesPath, isZip, unzipAll } from '../_shared/roms.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('fheroes2');
 
 const HOME = '/fheroes2';
 const DATA = '/h2';

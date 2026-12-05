@@ -5,6 +5,9 @@
 
 import { padMenu, secondTap } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('roguerogue');
 
 (() => {
 

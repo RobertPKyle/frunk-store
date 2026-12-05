@@ -9,6 +9,9 @@
 import { fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
 import { mbOf } from '../_shared/engine.js';
 import { inputSwap } from '../_shared/inputswap.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('neverputt');
 
 (() => {
 

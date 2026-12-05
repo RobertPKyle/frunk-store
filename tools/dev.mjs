@@ -2,13 +2,29 @@
 // http://127.0.0.1:5174 (a different site, like production). Applies the
 // headers from each folder's vercel.json except CSP frame-ancestors, which
 // only lists production hosts.
+//
+// Keys for the real Stripe and Solana go in .env.local (see .env.example).
+// Without them, or with FRUNK_FAKE=1, a pretend Stripe runs on the port after
+// the apps' and wallets have made-up balances, as the e2e checks need.
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SECRET, startStripeStub } from './stripe-stub.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 process.env.FRUNK_DEV = '1';
+const appsPort = +process.env.APPS_PORT || 5174;
+const envFile = join(root, '.env.local');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+for (const k of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PORTAL_CONFIG', 'STRIPE_MANAGED', 'SOLANA_RPC_URL']) if (!process.env[k] || process.env.FRUNK_FAKE === '1') delete process.env[k];
+if (/^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY || '')) throw new Error('.env.local has a live Stripe key: use a test one here');
+if (!process.env.STRIPE_SECRET_KEY) {
+  process.env.STRIPE_API = startStripeStub(appsPort + 1, `http://127.0.0.1:${appsPort}/api/stripe`);
+  process.env.STRIPE_SECRET_KEY = 'sk_test_stub';
+  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+}
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ogg': 'audio/ogg', '.zip': 'application/zip',
@@ -76,4 +92,4 @@ async function serve(dir, port, host) {
 }
 
 await serve('hub', +process.env.HUB_PORT || 5173, 'localhost');
-await serve('apps', +process.env.APPS_PORT || 5174, '127.0.0.1');
+await serve('apps', appsPort, '127.0.0.1');

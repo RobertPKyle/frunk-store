@@ -1,5 +1,6 @@
 // End-to-end check of the hub and every sample app, at the Model 3 browser
-// viewport. Uses the system Chrome through playwright-core.
+// viewport. Uses the system Chrome through playwright-core. The dev server
+// needs FRUNK_FAKE=1 when .env.local has real keys, for the membership checks.
 //
 //   node tools/e2e.mjs                       # against `npm run dev`
 //   node tools/e2e.mjs https://frunk.store   # against production
@@ -14,6 +15,24 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROME || '/usr/bin/google-chrome',
   args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
 });
+// The checks run on a screen that has the Full membership, just checked, so
+// the apps that come with it open. The membership checks use outsider().
+const asMember = () => {
+  try { if (/5174|frunk-apps/.test(location.host)) localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {}
+};
+const outsider = options => newContext(options);
+const newContext = browser.newContext.bind(browser);
+browser.newContext = async options => {
+  const context = await newContext(options);
+  await context.addInitScript(asMember);
+  return context;
+};
+const newPage = browser.newPage.bind(browser);
+browser.newPage = async options => {
+  const page = await newPage(options);
+  await page.addInitScript(asMember);
+  return page;
+};
 const page = await browser.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1.53, hasTouch: true });
 
 // Serve CelesTrak orbit data from a local copy refreshed at most once a day:
@@ -55,6 +74,14 @@ async function check(name, fn) {
     failed++; console.log(`FAIL ${name}\n     ${process.env.VERBOSE === "2" ? e.stack : process.env.VERBOSE ? e.message : e.message.split("\n")[0]}`); }
 }
 const appFrame = () => page.frameLocator('#frame');
+// A click that leads to something. At this scale factor the first click after
+// a screenshot sometimes never reaches the app's frame, so it's tried again.
+async function clickTo(button, target) {
+  for (let tries = 0; ; tries++) {
+    await button.click();
+    try { return await target.waitFor({ timeout: 8000 }); } catch (e) { if (tries === 2) throw e; }
+  }
+}
 // what the hub's grid shows: the listed apps, then the partner games (partner entries with tags)
 const gridApps = catalog => [...catalog.apps.filter(app => !app.unlisted), ...(catalog.partners ?? []).filter(p => p.tags)];
 const dev = base.includes('localhost');
@@ -313,7 +340,7 @@ await check('hub footer links open in the same tab', async () => {
   const onPage = () => { popup = true; };
   page.context().on('page', onPage);
   try {
-    await page.click('.coffee');
+    await page.click('a.coffee');
     await page.waitForURL('https://buymeacoffee.com/frunkstore', { timeout: 5000 });
     if (popup) throw new Error('it opened a new tab');
     await page.goBack();
@@ -941,8 +968,10 @@ await check("what's under me shows the rock layers, fossils and the map", async 
     // A deep layer explains itself, including where the plates had this spot
     await app.locator('.layer').nth(4).click();
     await app.locator('#rockPanel .where').filter({ hasText: 'Deeper in this region' }).waitFor();
-    await app.locator('#driftLine').filter({ hasText: /this spot/ }).waitFor({ timeout: 15000 });
-    console.log(`     ${await app.locator('#driftLine').textContent()}`);
+    // (the GPlates service is sometimes down; the app then leaves that line out)
+    const plates = await fetch('https://gws.gplates.org/reconstruct/reconstruct_points/?points=-109.55,38.57&time=150&model=MULLER2022', { signal: AbortSignal.timeout(10000) }).then(r => r.ok, () => false);
+    if (plates) await app.locator('#driftLine').filter({ hasText: /this spot/ }).waitFor({ timeout: 15000 });
+    console.log(`     ${plates ? await app.locator('#driftLine').textContent() : 'GPlates is down, so where the plates had this spot wasn\'t checked'}`);
 
     // Height above sea level follows the mi/km choice shared with other apps
     const unit = await app.locator('#unitsBtn').textContent();
@@ -1546,6 +1575,209 @@ const idbKeys = (frame, name, store) => frame.evaluate(([name, store]) => new Pr
   });
 }), [name, store]);
 
+// ---------- memberships ----------
+// Against the dev server's pretend Stripe and made-up wallets (tools/stripe-stub.mjs)
+
+const APPS = 'http://127.0.0.1:5174';
+const CAR = { viewport: { width: 773, height: 601 }, hasTouch: true };
+const PHONE = { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true };
+const pretend = !process.argv[2] && (await fetch(`${APPS}/api/members?op=dev-wallet`, { method: 'POST', body: '{}' }).then(r => r.ok, () => false));
+const needPretend = () => { if (!pretend) throw new Error('SKIP: needs the dev server started with FRUNK_FAKE=1'); };
+
+// Runs fn(car, phone) with fresh ones, which aren't members
+async function withOutsiders(fn) {
+  const contexts = [await outsider(CAR), await outsider(PHONE)];
+  const pages = [];
+  for (const c of contexts) {
+    const p = await c.newPage();
+    p.on('pageerror', e => errors.push(`pageerror (membership): ${e.message}`));
+    p.on('console', m => { if (m.type() === 'error' && !/status of 4\d\d/.test(m.text())) errors.push(`console (membership): ${m.text()}`); });
+    pages.push(p);
+  }
+  try { await fn(...pages); } finally { for (const c of contexts) await c.close(); }
+}
+
+await check('membership plans match the catalog', async () => {
+  const { PLANS, tierOf } = await import('../apps/_shared/plans.js');
+  const { apps } = JSON.parse(readFileSync(new URL('../hub/catalog.json', import.meta.url)));
+  for (const app of apps) if ((app.tier ?? null) !== tierOf(app.id)) throw new Error(`${app.id}: catalog says ${app.tier}, plans.js ${tierOf(app.id)}`);
+  for (const plan of Object.values(PLANS)) {
+    for (const [id, name] of Object.entries(plan.apps)) {
+      if (apps.find(a => a.id === id)?.name !== name) throw new Error(`${id}: plans.js calls it ${name}`);
+    }
+  }
+});
+
+await check('every membership app is locked for others, and free ones are not', async () => {
+  needPretend();
+  const { PLANS } = await import('../apps/_shared/plans.js');
+  await withOutsiders(async car => {
+    for (const plan of Object.values(PLANS)) {
+      for (const [id, name] of Object.entries(plan.apps)) {
+        await car.goto(`${APPS}/${id}/`);
+        const lock = car.locator('#memberLock');
+        await lock.getByRole('heading', { name: `comes with ${plan.name}` }).waitFor({ timeout: 10000 }).catch(() => { throw new Error(`${id} isn't locked`); });
+        const title = await lock.locator('h2').textContent();
+        if (title !== `${name} comes with ${plan.name}`) throw new Error(`${id}: "${title}"`);
+        const top = await car.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('#memberLock') !== null && document.elementFromPoint(5, innerHeight - 5)?.id === 'memberLock');
+        if (!top) throw new Error(`${id}: something is drawn over the lock`);
+        if (id === 'doom') await lock.locator('.mj-code a').waitFor();
+      }
+    }
+    for (const id of ['duke3d', 'chess', 'mydata']) {
+      await car.goto(`${APPS}/${id}/`);
+      await car.waitForTimeout(500);
+      if (await car.locator('#memberLock').count()) throw new Error(`${id} is locked`);
+    }
+  });
+});
+
+await check('paying on a phone opens the car and its hub cards', async () => {
+  needPretend();
+  await withOutsiders(async (car, phone) => {
+    await car.goto(base);
+    const card = id => car.locator(`#grid .card[data-app="${id}"]`).first();
+    await card('doom').locator('.tag.lock', { hasText: 'Full' }).waitFor();
+    await card('mahjong').locator('.tag.lock', { hasText: 'Basic' }).waitFor();
+    await car.screenshot({ path: shots + 'member-hub.png' });
+    await card('mahjong').click();
+    const app = car.frameLocator('#frame');
+    await app.getByText('Waiting for your phone').waitFor();
+    await car.waitForTimeout(400);
+    await car.screenshot({ path: shots + 'member-lock.png' });
+    const link = await app.locator('.mj-code a').getAttribute('href');
+    const short = await app.locator('.mj-short b').textContent();
+
+    await phone.goto(link);
+    await phone.locator('#screen b', { hasText: short }).waitFor();
+    await app.getByText('Phone connected').waitFor();
+    await phone.locator('#holdText', { hasText: /about 200,000 right now/ }).waitFor();
+    await phone.screenshot({ path: shots + 'member-phone-plans.png', fullPage: true });
+    await phone.getByRole('button', { name: 'Join Basic for $10 a month' }).click();
+    await phone.getByRole('button', { name: 'Pay' }).click();
+    await phone.getByText('The car\'s screen opens by itself').waitFor();
+    await phone.getByRole('heading', { name: 'You have Basic' }).waitFor();
+    await phone.screenshot({ path: shots + 'member-phone.png', fullPage: true });
+    if (/done=|link=/.test(phone.url())) throw new Error(`the payment is still in the address: ${phone.url()}`);
+
+    // the car: Mahjong runs, and the hub knows
+    await app.locator('#memberLock').waitFor({ state: 'detached' });
+    await car.locator('#home').click();
+    await card('mahjong').locator('.tag.lock').waitFor({ state: 'detached' });
+    if (!await card('doom').locator('.tag.lock').count()) throw new Error('Basic took the lock off a Full app');
+    await car.locator('#memberBtn b', { hasText: 'Basic' }).waitFor();
+
+    // a Full app still asks, and opens by itself once the phone has changed plans
+    await card('doom').click();
+    await app.getByRole('heading', { name: 'Freedoom comes with Full' }).waitFor();
+    await phone.goto(await app.locator('.mj-code a').getAttribute('href'));
+    await phone.getByRole('button', { name: 'Change to Full' }).click();
+    await phone.getByRole('button', { name: 'Confirm' }).click();
+    await phone.getByRole('heading', { name: 'You have Full' }).waitFor();
+    await app.locator('#memberLock').waitFor({ state: 'detached', timeout: 30000 });
+
+    // the membership page, and locking the screen from the phone
+    await car.locator('#home').click();
+    await car.locator('#memberBtn').click();
+    await app.getByRole('heading', { name: 'This screen has Full' }).waitFor();
+    await car.waitForTimeout(400);
+    await car.screenshot({ path: shots + 'member-car.png' });
+    await phone.getByRole('button', { name: 'Lock the open screen' }).click();
+    await phone.getByText('Locked.').waitFor();
+    await car.locator('#home').click();
+    await car.locator('#memberBtn').click();
+    await app.getByText('This screen was signed out').waitFor();
+    await car.locator('#home').click();
+    await card('doom').locator('.tag.lock').waitFor();
+  });
+});
+
+await check('joining on the device itself comes back to the app', async () => {
+  needPretend();
+  await withOutsiders(async (car, phone) => {
+    await phone.goto(`${base}/app/stockfish`);
+    const app = phone.frameLocator('#frame');
+    const here = app.getByRole('button', { name: 'Join on this device' });
+    await here.waitFor();
+    await phone.waitForTimeout(400);
+    await phone.screenshot({ path: shots + 'member-lock-phone.png' });
+    await here.click();
+    await phone.waitForURL(/\/join\/\?link=/);
+    await phone.getByRole('button', { name: 'Join Full' }).click();
+    await phone.getByRole('button', { name: 'Pay' }).click();
+    await phone.getByRole('link', { name: 'Back to frunk.store' }).click();
+    await phone.waitForURL(`${base}/app/stockfish`);
+    await app.locator('#memberLock').waitFor({ state: 'detached' });
+    await app.locator('#memberBtn, body').first().waitFor();
+  });
+});
+
+await check('a wallet holding $FRUNK opens Full, and selling locks the next app', async () => {
+  needPretend();
+  const { generateKeyPairSync, sign } = await import('node:crypto');
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+  let address = '';
+  for (let n = BigInt('0x' + raw.toString('hex')); n > 0n; n /= 58n) address = A[Number(n % 58n)] + address;
+  for (const b of raw) { if (b) break; address = '1' + address; }
+  const hold = tokens => fetch(`${APPS}/api/members?op=dev-wallet`, { method: 'POST', body: JSON.stringify({ address, tokens, price: 0.0005 }) });
+  await withOutsiders(async (car, phone) => {
+    await phone.exposeFunction('walletSign', text => [...sign(null, Buffer.from(text), privateKey)]);
+    await phone.addInitScript(address => {
+      const wallet = {
+        name: 'Test Wallet', version: '1.0.0', icon: 'data:,', chains: ['solana:mainnet'], accounts: [],
+        features: {
+          'standard:connect': { version: '1.0.0', connect: async () => ({ accounts: [{ address }] }) },
+          'solana:signMessage': { version: '1.0.0', signMessage: async ({ message }) => [{ signature: new Uint8Array(await window.walletSign(new TextDecoder().decode(message))) }] },
+        },
+      };
+      addEventListener('wallet-standard:app-ready', e => e.detail.register(wallet));
+    }, address);
+    await hold(100000);
+    await car.goto(`${APPS}/billiards/`);
+    await phone.goto(await car.locator('.mj-code a').getAttribute('href'));
+    await phone.getByRole('button', { name: 'Sign in with Test Wallet' }).click();
+    await phone.getByText('This wallet holds 100,000 $FRUNK. Full needs $100 worth, about 200,000 right now.').waitFor();
+    await hold(200000);
+    await phone.getByRole('button', { name: 'Sign in with Test Wallet' }).click();
+    await phone.getByRole('heading', { name: 'You have Full' }).waitFor();
+    await phone.screenshot({ path: shots + 'member-phone-wallet.png', fullPage: true });
+    await car.locator('#memberLock').waitFor({ state: 'detached' });
+
+    // sold: the game being played goes on, and the next app opened after the check is locked
+    await hold(5);
+    await car.evaluate(() => { const m = JSON.parse(localStorage.getItem('frunk.member')); localStorage.setItem('frunk.member', JSON.stringify({ ...m, at: m.at - 3600e3 })); });
+    const checked = car.waitForResponse(/op=check/);
+    await car.goto(`${APPS}/billiards/`);
+    await checked;
+    await car.waitForFunction(() => !localStorage.getItem('frunk.member'));
+    if (await car.locator('#memberLock').count()) throw new Error('locked in the middle of a game');
+    await car.goto(`${APPS}/openttd/`);
+    await car.locator('#memberLock').getByText('The wallet holds 5 $FRUNK now; Full needs 200,000.').waitFor();
+    await phone.reload();
+    await phone.getByText('Your wallet holds 5 $FRUNK now').waitFor();
+  });
+});
+
+await check('a member opens apps with no connection, for two weeks', async () => {
+  needPretend();
+  await withOutsiders(async car => {
+    const seed = days => car.evaluate(days => localStorage.setItem('frunk.member', JSON.stringify({ pass: 'x'.repeat(32), tier: 'full', kind: 'card', at: Date.now() - days * 86400e3 })), days);
+    await car.route('**/api/members**', r => r.abort());
+    const before = errors.length;
+    await car.goto(`${APPS}/member/`);
+    await seed(13);
+    await car.goto(`${APPS}/billiards/`);
+    await car.locator('#start, canvas, button').first().waitFor();
+    if (await car.locator('#memberLock').count()) throw new Error('locked after 13 days offline');
+    await seed(15);
+    await car.goto(`${APPS}/billiards/`);
+    await car.locator('#memberLock').getByText('No connection. Trying again').waitFor();
+    errors.length = before;
+  });
+});
+
 await check('my data lists what each app stores and clears downloads but keeps saves', async () => {
   await openFromHub(/My Data/);
   await seedMyData(myDataFrame());
@@ -1742,8 +1974,7 @@ await check('tiny games plays a free game and an added cart', async () => {
   if (!playing().url().includes('player=moon')) throw new Error(`wrong player: ${playing().url()}`);
   await page.waitForTimeout(2000);
   await page.screenshot({ path: shots + 'tic80.png' });
-  await appFrame().getByRole('button', { name: '‹ Games' }).click();
-  await appFrame().locator('#library:not([hidden])').waitFor();
+  await clickTo(appFrame().getByRole('button', { name: '‹ Games' }), appFrame().locator('#library:not([hidden])'));
 
   // a cart from a USB drive: one of the free games stands in
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), appFrame().getByRole('button', { name: 'Add files' }).click()]);
@@ -2485,8 +2716,7 @@ await check('adventure games plays with touch and a controller and resumes from 
   // Leaving with Games autosaves (the hub's Apps button can't be relied on
   // for that: going back in its history stops the frame's timers, which
   // ScummVM's loop needs), and Continue loads the save
-  await appFrame().getByRole('button', { name: 'Games' }).click();
-  await appFrame().locator('#library').waitFor({ state: 'visible', timeout: 10000 });
+  await clickTo(appFrame().getByRole('button', { name: 'Games' }), appFrame().locator('#library'));
   const saves = await frame().evaluate(() => new Promise(r => {
     const q = indexedDB.open('/home/web_user');
     q.onsuccess = () => { const g = q.result.transaction('FILE_DATA').objectStore('FILE_DATA').getAllKeys(); g.onsuccess = () => r(g.result); };
@@ -2665,10 +2895,17 @@ await check('ascii quests plays Kroz from Apogee\'s GPL source: walks by touch, 
   // A tap steps toward it, a held key walks
   const box = await app.locator('#screen').boundingBox();
   const at = (x, y) => [box.x + (x - 0.5) / 80 * box.width, box.y + (y - 0.5) / 25 * box.height];
-  await page.touchscreen.tap(...at(start.px + 6, start.py));
-  await until('a step right', async () => (await state()).px === start.px + 1, 3000);
-  await page.keyboard.press('ArrowDown');
-  await until('a step down', async () => (await state()).py === start.py + 1, 3000);
+  // Kroz drops keys that come during the opening flash or within about 0.1 s
+  // of the last step, as it did on DOS, so one that did nothing is sent again
+  const step = async (what, act, done) => {
+    for (let tries = 0; ; tries++) {
+      await page.waitForTimeout(300);
+      await act();
+      try { return await until(what, done, 700); } catch (e) { if (tries === 7) throw e; }
+    }
+  };
+  await step('a step right', () => page.touchscreen.tap(...at(start.px + 6, start.py)), async () => (await state()).px === start.px + 1);
+  await step('a step down', () => page.keyboard.press('ArrowDown'), async () => (await state()).py === start.py + 1);
   // A hidden screen holds the game: a key pressed meanwhile waits for it to show again
   const seen = hidden => frame().evaluate(h => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
@@ -3177,138 +3414,6 @@ await check('neverputt swaps touch and controller, marking the drag area in touc
   } finally {
     await frame()?.evaluate(() => localStorage.removeItem('input.neverputt')).catch(() => {});
   }
-});
-
-await check('prince of persia starts, moves by touch and controller, quick saves and keeps the save', async () => {
-  await openFromHub(/Prince of Persia/);
-  const frame = () => page.frames().find(f => f.url().includes('/pop/'));
-  const app = appFrame();
-  const stats = () => frame().evaluate(() => window.popStats());
-  const until = async (what, fn, ms = 30000) => {
-    for (const t = Date.now(); Date.now() - t < ms; await page.waitForTimeout(250)) if (await fn()) return;
-    throw new Error(`no ${what}`);
-  };
-  const look = () => app.locator('#canvas').screenshot();
-  const tapKey = async (code, ms = 100) => { await page.keyboard.down(code); await page.waitForTimeout(ms); await page.keyboard.up(code); };
-  await app.locator('#play').click();
-  await until('frames', async () => (await stats()).frames > 5, 60000);
-  // Enter skips the intro, Shift leaves the title: the first level
-  await tapKey('Enter'); await page.waitForTimeout(1200);
-  await tapKey('Enter'); await page.waitForTimeout(1200);
-  await tapKey('ShiftLeft'); await page.waitForTimeout(3000);
-  const standing = await look();
-  // The on-screen buttons on a touch screen, else the keyboard: the prince runs right
-  if (await app.locator('#touch').isVisible()) {
-    const b = await app.locator('#tRight').boundingBox();
-    await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
-  } else {
-    await tapKey('ArrowRight', 150);
-  }
-  await page.waitForTimeout(1500);
-  if ((await look()).equals(standing)) throw new Error('the prince didn\'t move');
-  // F6 quick saves to the working directory, IDBFS at /save
-  await tapKey('F6'); await page.waitForTimeout(1000);
-  const saved = await frame().evaluate(() => window.Module.FS.analyzePath('/save/QUICKSAVE.SAV').exists);
-  if (!saved) throw new Error('no quick save after F6');
-  // Two pads like the car: the controller's raw device and the car's
-  // standard copy. Start (Esc) opens the pause menu, the right button
-  // (Shift) picks Resume
-  await frame().evaluate(() => {
-    const pad = (id, mapping, index) => ({ id, index, mapping, connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) });
-    const pads = [pad('raw', '', 0), pad('Tesla Virtual Gamepad', 'standard', 1)];
-    navigator.getGamepads = () => pads;
-    window.padPress = async (b, ms = 150) => {
-      Object.assign(pads[1].buttons[b], { pressed: true, value: 1 });
-      await new Promise(r => setTimeout(r, ms));
-      Object.assign(pads[1].buttons[b], { pressed: false, value: 0 });
-    };
-  });
-  const press = async (b, wait = 1200) => { await frame().evaluate(b => padPress(b), b); await page.waitForTimeout(wait); };
-  const playing = await look();
-  await press(9);
-  if (await app.locator('#inputBtn').getAttribute('data-mode') !== 'pad') throw new Error('the controller wasn\'t noticed');
-  if ((await look()).equals(playing)) throw new Error('Start didn\'t open the pause menu');
-  await page.screenshot({ path: shots + 'pop.png' });
-  await press(1);
-  await page.waitForTimeout(500);
-  // Leaving through the hub writes the save to IndexedDB; the start screen says so
-  await page.click('#home');
-  await page.waitForSelector('#runner', { state: 'hidden' });
-  await openFromHub(/Prince of Persia/);
-  await app.locator('#kept').filter({ hasText: /saved game/ }).waitFor({ timeout: 10000 });
-});
-
-await check('death rally: starts a game by controller, types a name with the car keyboard, races, and keeps its settings', async () => {
-  await openFromHub(/Death Rally/);
-  const frame = () => page.frames().find(f => f.url().includes('/deathrally/'));
-  const app = appFrame();
-  const stats = () => frame().evaluate(() => window.dosStats());
-  const until = async (what, fn, ms = 30000) => {
-    for (const t = Date.now(); Date.now() - t < ms; await page.waitForTimeout(250)) if (await fn()) return;
-    throw new Error(`no ${what}; DOSBox log: ${(await frame().evaluate(() => window.dosLog.slice(-3).join(' | '))) || 'empty'}`);
-  };
-  const look = () => app.locator('#canvas').screenshot();
-  await app.locator('#play').click();
-  await app.locator('#player').waitFor({ timeout: 120000 });
-  await until('frames', async () => (await stats()).frames > 30);
-  // The seeded settings (sound card, the arrows as the race keys) are in the save overlay
-  const seeded = await frame().evaluate(() => window.dosFS().readFile('/save/deathrally/RALLY/DR.CFG').length);
-  if (seeded !== 2942) throw new Error(`DR.CFG is ${seeded} bytes`);
-  // Two pads like the car: the controller's raw device and the car's
-  // standard copy; buttons by the standard layout
-  await frame().evaluate(() => {
-    const pad = (id, mapping, index) => ({ id, index, mapping, connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) });
-    const pads = [pad('raw', '', 0), pad('Tesla Virtual Gamepad', 'standard', 1)];
-    navigator.getGamepads = () => pads;
-    window.padPress = async (b, ms = 200) => {
-      Object.assign(pads[1].buttons[b], { pressed: true, value: 1 });
-      await new Promise(r => setTimeout(r, ms));
-      Object.assign(pads[1].buttons[b], { pressed: false, value: 0 });
-    };
-  });
-  const press = async (b, wait = 2500, ms) => { await frame().evaluate(([b, ms]) => padPress(b, ms), [b, ms]); await page.waitForTimeout(wait); };
-  const A = 0, START = 9, RT = 7;
-  // the intro, then the main menu: A (Enter) is Start Racing, then Start A New Game
-  await page.waitForTimeout(12000);
-  await press(A);
-  await press(A);
-  if (!(await app.locator('#inputBtn[data-mode="pad"]').isVisible())) throw new Error('the controller wasn\'t noticed');
-  // The driver's licence wants a nickname, typed with the car's keyboard
-  await app.locator('#keysBtn').click();
-  await page.keyboard.type('Frunk', { delay: 150 });
-  await page.waitForTimeout(1500);
-  await app.locator('#keysBtn').click();
-  // weapons yes, the difficulty, the welcome, sign up, prepare to race: the race loads
-  for (let i = 0; i < 5; i++) await press(A, 3500);
-  await page.waitForTimeout(3000);
-  // the race's welcome box, then the race itself: the right trigger (Up) accelerates
-  await press(A, 1500);
-  const before = await look();
-  const beforeFrames = (await stats()).frames;
-  await press(RT, 500, 3000);
-  if ((await look()).equals(before)) throw new Error('the race didn\'t move');
-  if ((await stats()).frames - beforeFrames < 60) throw new Error('the race drew too few frames');
-  await page.screenshot({ path: shots + 'deathrally.png' });
-  // Start (Esc) asks to abort the race
-  const racing = await look();
-  await press(START, 1500);
-  if ((await look()).equals(racing)) throw new Error('Start didn\'t open the race menu');
-  // Quit writes the overlay drive to IndexedDB and goes back to the start
-  // (a script click: after a screenshot, headless Chrome's clicks miss in the frame)
-  await app.locator('#quitBtn').evaluate(b => (b.click(), b.click()));
-  await app.locator('#start').waitFor({ timeout: 10000 });
-  await app.locator('#kept').filter({ hasText: /Downloaded/ }).waitFor({ timeout: 10000 });
-  const kept = await frame().evaluate(() => new Promise(resolve => {
-    const req = indexedDB.open('/save');
-    req.onupgradeneeded = () => req.transaction.abort();
-    req.onsuccess = () => {
-      if (!req.result.objectStoreNames.contains('FILE_DATA')) { req.result.close(); return resolve([]); }
-      const get = req.result.transaction('FILE_DATA').objectStore('FILE_DATA').getAllKeys();
-      get.onsuccess = () => { req.result.close(); resolve(get.result.filter(k => /deathrally\/RALLY\/DR\.CFG$/i.test(k))); };
-    };
-    req.onerror = () => resolve([]);
-  }));
-  if (!kept.length) throw new Error('DR.CFG not kept in IndexedDB');
 });
 
 await check('wolfenstein 3d: starts a game, turns and opens the menu by controller, and keeps its data', async () => {
@@ -4020,8 +4125,9 @@ await check('blake stone: starts a mission by touch, plays and saves by controll
   await pad(A, 2500);
   await pad(A, 3000);
   if (!(await saved())) throw new Error('the controller didn\'t save');
-  // Start again goes back to the mission
-  await pad(START, 2500);
+  // Start again goes back to the mission. The game can miss a press, or be
+  // back there by itself after saving, when the first one opens the menu.
+  for (let i = 0; i < 3 && (!i || await menuRow() != null); i++) await pad(START, 2500);
   if (await menuRow() != null) throw new Error('Start didn\'t close the menu');
   await app.locator('#quitBtn').evaluate(b => (b.click(), b.click()));
   await app.locator('#start').waitFor({ timeout: 10000 });
@@ -4030,41 +4136,6 @@ await check('blake stone: starts a mission by touch, plays and saves by controll
   await app.locator('#play').click();
   await app.locator('#player').waitFor({ timeout: 30000 });
   await until('the save after starting again', saved, 10000);
-});
-
-await check('prince of persia pauses when hidden and keeps an open pause menu open', async () => {
-  await openFromHub(/Prince of Persia/);
-  const frame = () => page.frames().find(f => f.url().includes('/pop/'));
-  const app = appFrame();
-  const stats = () => frame().evaluate(() => window.popStats());
-  const tapKey = async (code, ms = 100) => { await page.keyboard.down(code); await page.waitForTimeout(ms); await page.keyboard.up(code); };
-  await app.locator('#play').click();
-  for (const t = Date.now(); (await stats()).frames < 5; await page.waitForTimeout(250)) if (Date.now() - t > 60000) throw new Error('no frames');
-  await tapKey('Enter'); await page.waitForTimeout(1200);
-  await tapKey('Enter'); await page.waitForTimeout(1200);
-  await tapKey('ShiftLeft'); await page.waitForTimeout(3000);
-  if ((await stats()).paused !== 0) throw new Error(`paused before the page was hidden: ${JSON.stringify(await stats())}`);
-  // the page hidden and shown again, as when the car's screen goes elsewhere
-  const visible = on => frame().evaluate(on => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => !on });
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (on ? 'visible' : 'hidden') });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, on);
-  await visible(false);
-  await page.waitForTimeout(1500);
-  if ((await stats()).paused !== 1) throw new Error('hiding the page didn\'t pause');
-  await visible(true);
-  await page.waitForTimeout(1000);
-  if ((await stats()).paused !== 1) throw new Error('showing the page again closed the pause menu');
-  // hidden again with the menu open: it stays open (Esc would close it)
-  await visible(false);
-  await page.waitForTimeout(1500);
-  if ((await stats()).paused !== 1) throw new Error('hiding the page closed the open pause menu');
-  await visible(true);
-  await page.waitForTimeout(500);
-  await tapKey('Escape');
-  await page.waitForTimeout(1200);
-  if ((await stats()).paused !== 0) throw new Error('Esc didn\'t close the pause menu');
 });
 
 await check('supertux swaps its touch controls live', async () => {
@@ -4154,234 +4225,6 @@ await check('supertux streams its data, starts the story by touch, saves when le
   if (again.fetched) throw new Error(`downloaded ${again.fetched} blocks again`);
   await app.locator('#quitBtn').click();
   await app.locator('#start').waitFor({ timeout: 10000 });
-});
-
-await check('command & conquer plays a mission by touch, saves it, keeps the save, and red alert starts', async () => {
-  await openFromHub(/Command & Conquer/);
-  const frame = () => page.frames().find(f => f.url().includes('/cnc/'));
-  const app = appFrame();
-  const stats = () => frame().evaluate(() => window.cncStats());
-  const until = async (what, fn, ms = 30000) => {
-    for (const t = Date.now(); Date.now() - t < ms; await page.waitForTimeout(250)) if (await fn()) return;
-    throw new Error(`no ${what}; game log: ${(await frame().evaluate(() => window.cncLog.slice(-3).join(' | '))) || 'empty'}`);
-  };
-  const cdp = await page.context().newCDPSession(page);
-  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
-  // A tap at a place on the game's 640x400 screen, as fractions of it
-  const tap = async (fx, fy, wait) => {
-    const b = await app.locator('#canvas').boundingBox();
-    await touch('touchStart', [[b.x + b.width * fx, b.y + b.height * fy]]);
-    await page.waitForTimeout(80);
-    await touch('touchEnd', []);
-    await page.waitForTimeout(wait);
-  };
-  await app.locator('#playTd').click();
-  await app.locator('#player').waitFor({ timeout: 120000 });
-  await until('frames', async () => (await stats()).frames > 60);
-  // Every file the main menu reads came with the first download
-  const boot = await stats();
-  if (boot.waits) throw new Error(`the main menu waited for data ${boot.waits} times`);
-  await page.waitForTimeout(2000);
-  // Start New Game, OK on the difficulty, GDI: the first mission
-  await tap(0.5, 0.146, 2000);
-  await tap(0.78, 0.6, 3000);
-  await tap(0.25, 0.5, 10000);
-  // Options, Save Mission, Save (without a name: named for the time)
-  await tap(0.15, 0.02, 2000);
-  await tap(0.5, 0.427, 2000);
-  await tap(0.415, 0.81, 3000);
-  if (!(await app.locator('#failed').isHidden())) throw new Error(await app.locator('#failedText').textContent());
-  await page.screenshot({ path: shots + 'cnc.png' });
-  // Quit writes the saves to IndexedDB (IDBFS) and goes back to the start
-  // (a script click: after a screenshot, headless Chrome's clicks miss in the frame)
-  await app.locator('#quitBtn').evaluate(b => (b.click(), b.click()));
-  await app.locator('#start').waitFor({ timeout: 10000 });
-  const saves = await frame().evaluate(() => new Promise(resolve => {
-    const req = indexedDB.open('/home/web_user/.config/vanilla-conquer');
-    req.onsuccess = () => {
-      if (!req.result.objectStoreNames.contains('FILE_DATA')) { req.result.close(); return resolve([]); }
-      const get = req.result.transaction('FILE_DATA').objectStore('FILE_DATA').getAllKeys();
-      get.onsuccess = () => { req.result.close(); resolve(get.result.filter(k => /vanillatd\/savegame\.\d+$/i.test(k))); };
-    };
-    req.onerror = () => resolve([]);
-  }));
-  if (!saves.length) throw new Error('no saved game kept');
-  // Red Alert starts and runs, with its blocks kept apart from C&C's
-  // (the reloaded page shows its buttons a moment before cnc.js wires them)
-  await frame().waitForFunction(() => document.getElementById('playRa').onclick);
-  await app.locator('#playRa').evaluate(b => b.click());
-  await app.locator('#player').waitFor({ timeout: 120000 });
-  await until('red alert frames', async () => (await stats()).frames > 120, 60000);
-  if ((await stats()).game !== 'ra') throw new Error('not red alert');
-  await app.locator('#quitBtn').evaluate(b => (b.click(), b.click()));
-  await app.locator('#start').waitFor({ timeout: 10000 });
-});
-
-await check('elder scrolls: arena makes a character by touch and controller, fights, saves and keeps it; daggerfall starts', async () => {
-  await openFromHub(/The Elder Scrolls/);
-  const frame = () => page.frames().find(f => f.url().includes('/elderscrolls/'));
-  const app = appFrame();
-  const stats = () => frame().evaluate(() => window.esStats());
-  const until = async (what, fn, ms = 30000) => {
-    for (const t = Date.now(); Date.now() - t < ms; await page.waitForTimeout(250)) if (await fn()) return;
-    throw new Error(`no ${what}; DOSBox log: ${(await frame().evaluate(() => window.esLog.slice(-3).join(' | '))) || 'empty'}`);
-  };
-  const cdp = await page.context().newCDPSession(page);
-  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
-  // A tap on a pixel of the game's 320x200 screen
-  const tap = async (x, y, wait = 2500) => {
-    const b = await app.locator('#canvas').boundingBox();
-    await touch('touchStart', [[b.x + (x + 0.5) * b.width / 320, b.y + (y + 0.5) * b.height / 200]]);
-    await page.waitForTimeout(80);
-    await touch('touchEnd', []);
-    await page.waitForTimeout(wait);
-  };
-  const look = () => app.locator('#canvas').screenshot();
-  await app.locator('#playArena').click();
-  await app.locator('#player').waitFor({ timeout: 120000 });
-  await until('frames', async () => (await stats()).frames > 30);
-  // Two pads like the car: the controller's raw device and the car's
-  // standard copy; buttons by the standard layout
-  await frame().evaluate(() => {
-    const pad = (id, mapping, index) => ({ id, index, mapping, connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) });
-    const pads = [pad('raw', '', 0), pad('Tesla Virtual Gamepad', 'standard', 1)];
-    navigator.getGamepads = () => pads;
-    window.padPress = async (b, ms = 200) => {
-      Object.assign(pads[1].buttons[b], { pressed: true, value: 1 });
-      await new Promise(r => setTimeout(r, ms));
-      Object.assign(pads[1].buttons[b], { pressed: false, value: 0 });
-      await new Promise(r => setTimeout(r, 200));
-    };
-    window.padAxes = async (axes, ms) => {
-      pads[1].axes = axes;
-      await new Promise(r => setTimeout(r, ms));
-      pads[1].axes = [0, 0, 0, 0];
-      await new Promise(r => setTimeout(r, 300));
-    };
-  });
-  const press = async (b, wait = 1500, ms) => { await frame().evaluate(([b, ms]) => padPress(b, ms), [b, ms]); await page.waitForTimeout(wait); };
-  const START = 9, A = 0, X = 2, RB = 5, RT = 7;
-  // Start (Esc) through the intro to the main menu, which needed nothing
-  // the first download didn't bring
-  for (let i = 0; i < 4; i++) await press(START);
-  const menu = await stats();
-  if (menu.waits) throw new Error(`the main menu waited for data ${menu.waits} times`);
-  // The right stick moves the pointer, and DOSBox puts it on that pixel
-  await frame().evaluate(() => padAxes([0, 0, 0.6, 0.4], 500));
-  const moved = await stats();
-  if (moved.pointer[0] <= 160 || moved.pointer[1] <= 100) throw new Error(`the stick didn't move the pointer (${moved.pointer})`);
-  if (Math.abs(moved.gamePointer[0] - moved.pointer[0]) > 1 || Math.abs(moved.gamePointer[1] - moved.pointer[1]) > 1) throw new Error(`the game's pointer is at ${moved.gamePointer}, the page's at ${moved.pointer}`);
-  // Start New Game; the story; Barbarian, picked with X (Enter)
-  await tap(160, 112, 3000);
-  for (let i = 0; i < 5; i++) await press(START);
-  await tap(125, 85, 1000);
-  await press(X, 2500);
-  // A name, typed with the car's keyboard
-  await app.locator('#keysBtn').click();
-  await page.keyboard.type('Bench', { delay: 80 });
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(2500);
-  await app.locator('#keysBtn').click();
-  // Male, from Skyrim; the province's messages
-  await tap(159, 125, 4000);
-  await tap(155, 45);
-  await tap(155, 45);
-  await tap(155, 123);
-  for (let i = 0; i < 5; i++) await press(A, 2500);
-  // The bonus points, Done, keep the stats, Done
-  for (let i = 0; i < 10; i++) await tap(42, 50, 400);
-  await tap(26, 185);
-  await page.keyboard.press('s');
-  await page.waitForTimeout(3000);
-  await tap(26, 185, 5000);
-  // Past the vision, in the first dungeon: the left stick turns, RB raises
-  // the fists, the right trigger swings
-  await press(START, 4000);
-  let before = await look();
-  await frame().evaluate(() => padAxes([-1, 0, 0, 0], 1200));
-  if ((await look()).equals(before)) throw new Error('the left stick didn\'t turn');
-  await press(RB, 2000);
-  before = await look();
-  await press(RT, 300, 300);
-  if ((await look()).equals(before)) throw new Error('the right trigger didn\'t swing');
-  await page.waitForTimeout(1500);
-  // Save in the first slot, named with the car's keyboard
-  await press(START, 2500);
-  await tap(157, 128);
-  await tap(160, 7, 1500);
-  await app.locator('#keysBtn').click();
-  await page.keyboard.type('Pad', { delay: 80 });
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(4000);
-  if (!(await app.locator('#failed').isHidden())) throw new Error(await app.locator('#failedText').textContent());
-  await page.screenshot({ path: shots + 'elderscrolls.png' });
-  // Quit writes the overlay drive to IndexedDB (IDBFS) and goes back to the start
-  // (a script click: after a screenshot, headless Chrome's clicks miss in the frame)
-  await app.locator('#quitBtn').evaluate(b => (b.click(), b.click()));
-  await app.locator('#start').waitFor({ timeout: 10000 });
-  const saved = await frame().evaluate(() => new Promise(resolve => {
-    const req = indexedDB.open('/save');
-    req.onsuccess = () => {
-      if (!req.result.objectStoreNames.contains('FILE_DATA')) { req.result.close(); return resolve([]); }
-      const get = req.result.transaction('FILE_DATA').objectStore('FILE_DATA').getAllKeys();
-      get.onsuccess = () => { req.result.close(); resolve(get.result.filter(k => /^\/save\/arena\/ARENA\//i.test(k))); };
-    };
-    req.onerror = () => resolve([]);
-  }));
-  if (!saved.some(k => /NAMES\.DAT$/i.test(k))) throw new Error(`no saved game kept (${saved.join(', ') || 'nothing'})`);
-  // Daggerfall starts and runs to its menu, with its blocks kept apart from Arena's
-  // (the reloaded page shows its buttons a moment before es.js wires them)
-  await frame().waitForFunction(() => document.getElementById('playDaggerfall').onclick);
-  await app.locator('#playDaggerfall').evaluate(b => b.click());
-  await app.locator('#player').waitFor({ timeout: 120000 });
-  await until('daggerfall frames', async () => (await stats()).frames > 60, 90000);
-  if ((await stats()).game !== 'daggerfall') throw new Error('not daggerfall');
-  if (!(await app.locator('#failed').isHidden())) throw new Error(await app.locator('#failedText').textContent());
-  await app.locator('#quitBtn').evaluate(b => (b.click(), b.click()));
-  await app.locator('#start').waitFor({ timeout: 10000 });
-});
-
-
-await check('elder scrolls swaps touch and controller, marking the touch area in touch mode', async () => {
-  await openFromHub(/The Elder Scrolls/);
-  const frame = () => page.frames().find(f => f.url().includes('/elderscrolls/'));
-  const app = appFrame();
-  const stats = () => frame().evaluate(() => window.esStats());
-  const mode = () => app.locator('#inputBtn').getAttribute('data-mode');
-  const shown = () => app.locator('#touchHint').isVisible();
-  const cdp = await page.context().newCDPSession(page);
-  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
-  // a tap on a pixel of the game's 320x200 screen
-  const tap = async (x, y) => {
-    const b = await app.locator('#canvas').boundingBox();
-    await touch('touchStart', [[b.x + (x + 0.5) * b.width / 320, b.y + (y + 0.5) * b.height / 200]]);
-    await page.waitForTimeout(80);
-    await touch('touchEnd', []);
-    await page.waitForTimeout(400);
-  };
-  try {
-    await app.locator('#playArena').click();
-    await app.locator('#player').waitFor({ timeout: 120000 });
-    for (const t = Date.now(); (await stats()).frames < 30; await page.waitForTimeout(250)) if (Date.now() - t > 60000) throw new Error('no frames');
-    if (await mode() !== 'touch') await app.locator('#inputBtn').tap();
-    if (await mode() !== 'touch' || !(await shown())) throw new Error('touch mode shows no frame round the picture');
-    // the frame lies over the picture
-    const [c, h] = [await app.locator('#canvas').boundingBox(), await app.locator('#touchHint').boundingBox()];
-    if (Math.abs(c.x - h.x) > 1 || Math.abs(c.width - h.width) > 1 || Math.abs(c.height - h.height) > 1) throw new Error(`the frame isn't over the picture: ${JSON.stringify([c, h])}`);
-    await tap(100, 60);
-    if ((await stats()).pointer.join() !== '100,60') throw new Error(`a tap in touch mode didn't move the pointer: ${(await stats()).pointer}`);
-    await app.locator('#inputBtn').tap();
-    if (await mode() !== 'pad' || await shown()) throw new Error('controller mode still shows the frame');
-    await tap(200, 150);
-    if ((await stats()).pointer.join() !== '100,60') throw new Error(`a tap in controller mode moved the pointer: ${(await stats()).pointer}`);
-    if (await mode() !== 'pad') throw new Error('a touch undid the pinned controller mode');
-    await app.locator('#inputBtn').tap();
-    if (!(await shown())) throw new Error('the frame didn\'t come back');
-    // (last: after a screenshot, Chrome's touches miss the frame)
-    await page.screenshot({ path: shots + 'elderscrolls-touch.png' });
-  } finally {
-    await frame()?.evaluate(() => localStorage.removeItem('input.elderscrolls')).catch(() => {});
-  }
 });
 
 await check('librequake plays with touch and a controller and resumes from its autosave', async () => {
@@ -4788,6 +4631,7 @@ await check('openarena plays a bot match with touch and a controller, and keeps 
   });
   try {
     const p = await gpu.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1.53, hasTouch: true });
+    await p.addInitScript(asMember);
     p.on('pageerror', e => errors.push(`openarena pageerror: ${e.message}`));
     p.on('console', m => { if (m.type() === 'error') errors.push(`openarena console: ${m.text()}`); });
     const app = () => p.frameLocator('#frame');

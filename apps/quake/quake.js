@@ -24,6 +24,9 @@ import { fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { phonePanel } from '../_shared/phone.js';
 import { MAX_QUAKE_FILE, isZip, quakePath, unzipAll } from '../_shared/roms.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('quake');
 
 const LIBREQUAKE = '0.09-beta';
 const FREE_PAKS = [['id1/pak0.pak', 43948916, 23124584], ['id1/pak1.pak', 5856792, 2698332]];

@@ -18,6 +18,9 @@
 import { STYLE, ZMachine } from './zmachine.js';
 import { phonePanel } from '../_shared/phone.js';
 import { cleanName, findStory } from '../_shared/roms.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('text');
 
 // Each one's story file is games/<file>, with its license next to it
 const FREE = [

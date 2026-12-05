@@ -35,6 +35,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ghost { background: transparent; border: 1px solid var(--line); border-radius: 12px; padding: 10px 18px; min-height: 48px; }
 .ghost:active { background: var(--card); }
 
+.member-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; }
+.member-btn svg { flex: none; color: var(--accent); }
+.member-btn b { color: var(--accent); }
+
 .lang { position: relative; }
 .lang-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; }
 .lang-btn svg { flex: none; color: var(--muted); }
@@ -240,6 +244,8 @@ h1 { margin: 0 0 10px; font: 600 17px/1.25 "Unbounded", system-ui, sans-serif; l
 .tag.input { display: inline-flex; align-items: center; gap: 4px; background: #2b2417; color: #ffd08a; }
 .tag.input svg { flex: none; }
 /* a partner's game, which opens in a new tab */
+.tag.lock { display: inline-flex; align-items: center; gap: 4px; background: var(--accent); color: #111418; font-weight: 600; }
+.tag.lock svg { flex: none; width: 12px; height: 12px; }
 .tag.partner-tag { display: inline-flex; align-items: center; gap: 3px; background: #2a1f33; color: #f0b8ff; }
 .tag.partner-tag svg { flex: none; width: 12px; height: 12px; }
 a.card { color: var(--text); text-decoration: none; }
@@ -317,7 +323,11 @@ a.card { color: var(--text); text-decoration: none; }
   min-height: 48px; padding: 10px 22px; border-radius: 12px;
   background: var(--accent); color: #111418; font-weight: 700; font-size: 16px; text-decoration: none;
 }
+button.coffee { border: 0; }
+.coffee.plain { margin-left: 8px; background: transparent; border: 1px solid var(--line); color: var(--text); }
 .coffee:active { transform: scale(.98); }
+.foot .legal { margin: 14px 0 4px; }
+.legal a { display: inline-block; padding: 12px 8px; color: #c3cad6; text-decoration: underline; text-underline-offset: 3px; }
 .foot .follow { margin: 0 0 14px; font-size: 14px; }
 .follow a { display: inline-block; padding: 10px 4px; color: #c3cad6; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .foot .referral { max-width: 34em; margin: 0 auto 14px; font-size: 14px; color: #c3cad6; }
@@ -437,8 +447,9 @@ html:has(.runner:not([hidden])) { overflow: hidden; }
 
 @media (max-width: 480px) {
   .top, main { padding-left: 16px; padding-right: 16px; }
-  /* the globe alone, so the header still fits on one line */
-  #langName { display: none; }
+  /* the globe alone, so the header still fits on one line; the footer has
+     the membership button too */
+  #langName, .member-btn { display: none; }
   h1 { font-size: 16px; }
   .partner-list { margin: 0 -16px; padding: 5px 16px; scroll-padding: 0 16px; }
   .partners::after { right: -16px; width: 20px; }

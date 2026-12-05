@@ -5,6 +5,9 @@
 // way. The choices are kept in localStorage.
 
 import { padMenu } from '../_shared/gamepage.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('billiards');
 
 const $ = id => document.getElementById(id);
 const settings = {

@@ -33,6 +33,7 @@ function memory(commands) {
     switch (cmd) {
       case 'SET': mem.set(key, { v: String(args[0]), exp: args[1] === 'EX' ? now + args[2] * 1000 : 0 }); return 'OK';
       case 'GET': return e ? e.v : null;
+      case 'MGET': return [key, ...args].map(k => live(k)?.v ?? null);
       case 'GETDEL': mem.delete(key); return e ? e.v : null;
       case 'DEL': return [key, ...args].filter(k => mem.delete(k)).length;
       case 'INCRBY': case 'INCR': {
@@ -40,7 +41,7 @@ function memory(commands) {
         mem.set(key, { v: String(v), exp: e ? e.exp : 0 });
         return v;
       }
-      case 'EXPIRE': if (e && !e.exp) e.exp = now + args[0] * 1000; return e ? 1 : 0;
+      case 'EXPIRE': if (e && (args[1] !== 'NX' || !e.exp)) e.exp = now + args[0] * 1000; return e ? 1 : 0;
       case 'TTL': return e ? (e.exp ? Math.ceil((e.exp - now) / 1000) : -1) : -2;
       case 'HSET': case 'HDEL': case 'HGET': case 'HGETALL': case 'HINCRBY': {
         const h = e ? JSON.parse(e.v) : {};

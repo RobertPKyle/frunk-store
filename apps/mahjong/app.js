@@ -9,6 +9,9 @@ import {
 import { chooseTurn, chooseClaim, unseenFor } from './bot.js';
 import { installTiles, glyphSvg, tileIndex } from './tiles.js';
 import { lang, t, itemName, tileName, WIND_NAMES, browserRules } from './i18n.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('mahjong');
 
 const GAME_KEY = 'frunk.mahjong.game', SETUP_KEY = 'frunk.mahjong.setup', PREFS_KEY = 'frunk.mahjong.prefs';
 const $ = id => document.getElementById(id);

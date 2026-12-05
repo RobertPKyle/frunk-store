@@ -26,6 +26,10 @@ export const NAMES = {
   shared: 'Shared by several apps', other: 'Other',
 };
 
+// Apps the hub no longer has. What they left on a car can still be seen and
+// cleared here, so their names and storage rules stay; their icons are gone.
+export const REMOVED = ['cnc', 'elderscrolls', 'pop', 'deathrally'];
+
 // Said in the Clear sheet, for apps whose saves sit with another app's
 export const NOTES = {
   neverball: 'Neverputt keeps its saves here too: clearing Neverball\'s saves clears Neverputt\'s.',
@@ -37,6 +41,11 @@ export const NOTES = {
 const DOS = ['blake', 'cosmo', 'deathrally', 'duke2', 'hocus', 'keen1', 'keen4', 'rott', 'wolf3d'];
 
 // ---------- localStorage ----------
+
+// This screen's membership (_shared/members.js) and a phone's (join/): not
+// listed, so a backup file sent to a friend doesn't carry the pass with it.
+// The membership page signs a screen out.
+export const MEMBER = /^frunk\.(member|phone)\b/;
 
 // Keys that don't start with their app's id (most are "<app id>.<name>")
 const LOCAL = [

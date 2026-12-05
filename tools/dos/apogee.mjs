@@ -1,12 +1,12 @@
 // Apogee's installer archives (.SHR, as 1wolf14.zip's W3DSW14.SHR): a
 // 58-byte header, then for each file a 168-byte entry (the name at 0, the
 // compressed size as a u32 at 0x88, the DOS date at 0x8c and time at 0x90)
-// followed by its PKWARE Data Compression Library "implode" stream, the
-// same compression as Westwood's and Daggerfall's archives (blast).
+// followed by its PKWARE Data Compression Library "implode" stream
+// (blast.mjs).
 //
 //   import { unshr } from './dos/apogee.mjs';
 //   for (const { name, data, date } of unshr(buffer)) ...
-import { blast } from '../cnc/westwood.mjs';
+import { blast } from './blast.mjs';
 
 const HEADER = 0x3a, ENTRY = 0xa8;
 

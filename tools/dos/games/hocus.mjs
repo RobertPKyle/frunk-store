@@ -1,6 +1,6 @@
 // Hocus Pocus, the 1994 shareware episode 1 (v1.1) by Moonlite Software,
 // published by Apogee: 1hp11.zip, whose HPSW11.SHR is a self-extracting zip
-// (PKLITE) of the game's folder, as Death Rally's is.
+// (PKLITE) of the game's folder.
 import { mkdirSync } from 'node:fs';
 
 export default ({ FTP, run }) => ({

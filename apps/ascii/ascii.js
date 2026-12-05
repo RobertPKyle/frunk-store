@@ -10,6 +10,9 @@ import { CTRL, KEY_SLOTS } from './runtime.js';
 import { keepAwake } from '../_shared/awake.js';
 import { padMenu } from '../_shared/padmenu.js';
 import { inputSwap } from '../_shared/inputswap.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('ascii');
 
 const GAMES = [
   { id: 'caverns', title: 'Caverns of Kroz II', year: 1990, levels: 40, goal: 'the Priceless Amulet',

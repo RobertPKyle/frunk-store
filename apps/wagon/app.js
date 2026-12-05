@@ -6,6 +6,9 @@ import { ABOUT, TALK } from './text.js';
 import { Scene } from './scene.js';
 import { startHunt } from './hunt.js';
 import { padMenu } from '../_shared/gamepage.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('wagon');
 
 const SAVE = 'wagon1848.save', BEST = 'wagon1848.best';
 const DAY = 86400000;

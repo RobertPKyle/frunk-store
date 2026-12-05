@@ -1,8 +1,10 @@
 node_modules
 .vercel
 .env*
+!.env.example
 .e2e
 tools/.doom-build
+tools/.towns-build
 apps/doom/freedoom/*.wad.gz
 tools/.scummvm-build
 apps/adventure/games/*.zip
@@ -59,7 +61,6 @@ tools/.supertux-build
 apps/supertux/engine
 apps/supertux/data
 tools/.pop-build
-apps/pop/engine
 apps/stockfish/engine
 tools/.mame-build
 apps/arcade/engine
@@ -70,19 +71,8 @@ apps/duke3d/engine/eduke32.wasm
 apps/duke3d/engine/*-web-src.tar.gz
 apps/duke3d/shareware/3dduke13SW.zip
 tools/.cnc-build
-apps/cnc/engine/vanilla*.js
-apps/cnc/engine/vanilla*.wasm
-apps/cnc/engine/*-web-src.tar.gz
-apps/cnc/data
 tools/.elderscrolls-build
-apps/elderscrolls/engine/dosbox.js
-apps/elderscrolls/engine/dosbox.wasm
-apps/elderscrolls/engine/*-web-src.tar.gz
-apps/elderscrolls/data
 tools/.dos-build
-apps/deathrally/engine
-apps/deathrally/data
-apps/deathrally/LICENSE.TXT
 apps/wolf3d/engine
 apps/wolf3d/data
 apps/wolf3d/VENDOR.DOC
@@ -125,3 +115,4 @@ apps/sopwith/engine
 tools/.billiards-build
 apps/billiards/game
 spaces/
+youtube/

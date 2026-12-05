@@ -10,6 +10,9 @@
 
 import { fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
 import { mbOf } from '../_shared/engine.js';
+import { memberGate } from '../_shared/members.js';
+
+await memberGate('neverball');
 
 (() => {
 

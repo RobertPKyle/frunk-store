@@ -122,6 +122,54 @@ Apps that keep a player's own files (games sent from the phone, carts,
 worlds) ask for persistent storage when one is added, so the browser doesn't
 clear them to make room.
 
+## Memberships
+
+Most apps are free. Twenty come with a monthly plan, Basic ($10) or Full
+($25, everything), or with Full for as long as a wallet holds $100 of
+$FRUNK. `apps/_shared/plans.js` has the plans, their prices and apps; the hub's
+`catalog.json` has a matching `"tier"` on each for its chip, and an e2e check
+compares them. To lock an app, add it to both and have its script
+`await memberGate('<id>')` (`apps/_shared/members.js`) before it starts; an
+app whose script isn't a module loads it through `apps/_shared/gated.js`. Check
+first that everything the app ships may be charged for.
+
+- **The car** shows a QR code on a locked app's screen. The phone that scans
+  it gets `/join/`, where it pays, signs a message with a wallet, or types a
+  member code. The car then gets a pass, kept in its localStorage and checked
+  at most every 10 minutes as an app opens. It works offline for two weeks,
+  and a membership that ends locks the next app opened, never a running one.
+  `/member/` is the car's own page, opened from the hub.
+- **There are no accounts.** A member is a Stripe subscription or a wallet
+  address, with up to 5 phones and 5 screens. A paying member gets a member
+  code for signing in on another phone; it's on the Stripe subscription too.
+- **Paying** is Stripe Checkout with Managed Payments, where Stripe is the
+  seller and handles sales tax. `apps/api/members.js` starts it and
+  `apps/api/stripe.js` takes Stripe's webhooks. Both ask Stripe for the
+  subscription again rather than trusting an event. Cancelling, cards and
+  changing plans happen in Stripe's customer portal.
+- **Holding** asks a Solana node for the wallet's balance and DexScreener for
+  the price. $100 of tokens (10% less is let in, as prices move) is needed to
+  come in; after that the number of tokens counts, so a falling price locks
+  nobody out.
+- It locks the pages, not the files: the engines and games stay public static
+  files, as most of their licenses ask for the source anyway.
+
+Locally, `npm run dev` runs a pretend Stripe (`tools/stripe-stub.mjs`) and
+made-up wallets, so `npm run test:members` and the e2e checks need no
+accounts. To try the real services, copy `.env.example` to `.env.local`, put a
+Stripe **test** key in it and run `npm run stripe:setup`, which makes the
+products, prices and portal settings and prints the last line to add. Test
+payments take the card 4242 4242 4242 4242. `FRUNK_FAKE=1 npm run dev` ignores its
+Stripe and Solana lines. The car's links are also printed by the dev server.
+
+Production needs, on the Vercel project `frunk-apps`: `STRIPE_SECRET_KEY`,
+`STRIPE_WEBHOOK_SECRET` (an endpoint at `/api/stripe` for
+`checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+`customer.subscription.updated` and `customer.subscription.deleted`),
+`STRIPE_PORTAL_CONFIG`, `SOLANA_RPC_URL` and, for Pit Stop, `GEOAPIFY_KEY`.
+`npm run stripe:setup -- --live` asks for the live key, checks the account,
+makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
+
 ## Sample apps
 
 - `apps/breakout`: WebGL2 game with touch, keyboard, and gamepad input.
@@ -162,10 +210,10 @@ clear them to make room.
   food, shops and parks within walking distance (up to 2 km), from
   OpenStreetMap (ODbL), with open-now status from `opening_hours`
   (`apps/pitstop/hours.js` reads the common forms and shows anything else as
-  written) and a QR code for walking directions on a phone. The browser can't
-  query Overpass directly (the main server turns away requests without a
-  descriptive User-Agent), so the function asks on its behalf, trying
-  overpass-api.de and then two mirrors with staggered starts. The app snaps
+  written) and a QR code for walking directions on a phone. The function
+  asks Private.coffee's Overpass server, whose terms allow commercial projects
+  (overpass-api.de's don't), and Geoapify's Places API as a backup when
+  `GEOAPIFY_KEY` is set (its free plan allows them too). The app snaps
   the location to a 0.005° grid and the function rejects anything else, so
   Vercel's CDN caches each spot for a day. Uncached queries are limited to 40
   per IP per hour and 3000 a day overall. The last 6 spots are kept on the
@@ -222,7 +270,9 @@ clear them to make room.
   rounded to 2 decimals (about 1 km), and the card names a town, never a spot.
   The map is rendered once off screen with MapLibre from `apps/planes`, copied
   to a plain canvas, and removed to give the GPU its memory back. Town names
-  come from Nominatim, one request per place chosen.
+  come from `apps/_shared/town.js`, which finds the nearest town in the
+  browser from lists of the world's towns (`apps/_shared/towns/`, GeoNames, CC
+  BY 4.0, made by `npm run build:towns`).
 - `apps/planes` and `apps/api/planes.js`: Planes Overhead, a live flight
   radar. The base map is MapLibre GL JS with a reduced OpenFreeMap style
   (`map-style.js`) that leaves out buildings and small roads, so it costs the
@@ -505,97 +555,28 @@ clear them to make room.
   4.5x, and the sound broke up. Measured with the CPU slowed 4.5x: 60 fps,
   about 230 ms of main-thread work a second at 384x270 and 310 at 772x540.
   Not yet tried in the car.
-- `apps/cnc`: Command & Conquer. Tiberian Dawn and Red Alert on Vanilla
-  Conquer (the engines from EA's 2020 source release, GPL-3.0 with EA's
-  additional terms), compiled to WebAssembly by `npm run build:cnc`
-  (`tools/build-cnc.mjs`: a pinned upstream commit plus
-  `tools/cnc/vanilla-conquer-web.patch`, whose `web/build.sh` builds both
-  games with Emscripten 4.0.10 and CMake 3.31 in Docker,
-  `tools/cnc/Dockerfile`; the patched source ships next to the engines in
-  `apps/cnc/engine/`). The same script downloads EA's freeware discs from
-  archive.org (C&C's GDI and Nod discs, Red Alert's Allied disc in EA's
-  .rar, unpacked with Debian's unrar in Docker), checks their MD5 and
-  SHA-256, and takes the games' files out unchanged
-  (`tools/cnc/westwood.mjs` reads ISO 9660, InstallShield 3 archives with
-  their PKWARE implode streams, and Red Alert's MIX archives, whose
-  encrypted index it opens with Westwood's public RSA key and Blowfish).
-  The cutscene videos are left out. Each game's files are packed by
-  `tools/supertux/pack.mjs` into 1 MB blocks (`apps/cnc/data/td/`,
-  `data/ra/`), loaded as SuperTux's are: fd_read suspends the game (JSPI)
-  until a block comes from memory, IndexedDB (database `cnc`) or the
-  network, and the files the game reads while starting
-  (`tools/cnc/boot-*.txt`) come first. Engine, data and source aren't in
-  git, so run the build before deploying `apps`. C&C's two discs each hold
-  their side's missions in GENERAL.MIX, so those go in `gdi/` and `nod/`,
-  where the game looks for each disc's files; Red Alert's disc has both
-  campaigns, and the patch drops its CD check. The page writes the games'
-  INI settings (a 640x400 window, no raw mouse, no intro) and mounts
-  their saves from IndexedDB (IDBFS). Touch goes to the game as mouse
-  events on the canvas: a tap clicks, one finger draws a selection box,
-  two fingers move the map (`web_scroll`, taken by each game's
-  ScrollClass), a held finger right-clicks; Keyboard focuses a hidden
-  field so the car's keyboard types into the game (`web_key`), and a save
-  left unnamed is named for the date and time. Measured with the CPU
-  slowed 4.5x: 60 fps, 230 to 270 ms of main-thread work a second in the
-  first missions of both games. Not yet tried in the car.
-- `apps/elderscrolls`: The Elder Scrolls. Arena and Daggerfall in DOSBox:
-  em-dosbox (DOSBox SVN r4305 ported to Emscripten, GPL-2.0) compiled to
-  WebAssembly by `npm run build:elderscrolls`
-  (`tools/build-elderscrolls.mjs`: a pinned upstream commit plus
-  `tools/elderscrolls/em-dosbox-web.patch`, built with Autotools and
-  Emscripten 4.0.10 in Docker, `tools/elderscrolls/Dockerfile`; the patched
-  source ships next to the engine in `apps/elderscrolls/engine/`). The
-  patch links with JSPI in place of Asyncify, yields to the page through a
-  MessageChannel (a timer's 4 ms clamp halved the speed) and targets 90%
-  of the CPU, drops the splash screen and DOSBox's hotkeys, adds `web_key`,
-  `web_frames`, `web_cycles` and `web_mouse_x/y`, and places the mouse
-  pointer by screen pixel even when a game narrows the mouse range
-  (Daggerfall's clicks landed about 5% short). em-dosbox's function-array
-  CPU cores are configured off: in WebAssembly they ran at half speed. The
-  same script downloads Bethesda's freeware zips from Bethesda's own
-  server and checks their SHA-256. Arena's ARENA folder comes out of
-  Arena106.exe (a RAR self-extractor, Debian's unrar in Docker)
-  unchanged. Daggerfall is set up as its installer's "huge" install
-  would: ARCH3D.BSA and DAGGER.SND unpacked from the CD's PACKED.DAT
-  (36-byte block headers and PKWARE implode streams, read with
-  `tools/cnc/westwood.mjs`'s `blast`), Bethesda's 1.07.213 patch run in
-  Debian's DOSBox in Docker (`DAG213 < YES.TXT`), and the installer's
-  full Z.CFG (a partial one hangs on a black screen after the intro) and
-  an HMISET.CFG for a Sound Blaster 16. Each game is packed by
-  `tools/supertux/pack.mjs` into 1 MB blocks (`apps/elderscrolls/data/`),
-  loaded as Command & Conquer's are (IndexedDB database `elderscrolls`),
-  with the files read at start (`tools/elderscrolls/boot-*.txt`) first;
-  Daggerfall's big archives stay out of its start list, since it reads
-  only parts of them. Engine, data and source aren't in git, so run the
-  build before deploying `apps`. DOSBox mounts the game as C: with an
-  overlay drive on `/save/<game>` (IDBFS) for everything the game writes.
-  Both games are played with the mouse: a tap clicks, a dragged finger
-  holds the button, a held finger presses the right button (a swing if it
-  moves). A controller walks with the left stick or D-pad (arrow keys),
-  moves the pointer with the right stick (or Select and the D-pad), clicks
-  with A and B, swings with the right trigger (the right button held while
-  the pointer sweeps), runs with the left trigger, and X is Enter, which
-  both games' lists need. Every click is held until DOSBox has drawn two
-  frames, as the games poll the mouse. Measured with the CPU slowed 4.5x:
-  Arena about 15 fps turning in its first dungeon, Daggerfall about 22 fps
-  in Privateer's Hold, about 18,000 DOSBox cycles. Not yet tried in the car.
-- `apps/deathrally`, `apps/wolf3d`, `apps/keen1`, `apps/keen4`, `apps/duke2`,
-  `apps/cosmo`, `apps/hocus`, `apps/rott` and `apps/blake`: Death Rally,
-  Wolfenstein 3D, Commander Keen 1 and 4, Duke Nukem II, Cosmo's Cosmic
+- `apps/wolf3d`, `apps/keen1`, `apps/keen4`, `apps/duke2`, `apps/cosmo`,
+  `apps/hocus`, `apps/rott` and `apps/blake`: Wolfenstein 3D, Commander Keen 1 and 4, Duke Nukem II, Cosmo's Cosmic
   Adventure, Hocus Pocus, Rise of the Triad and Blake Stone, the shareware
-  episodes in DOSBox (each game after the first three is one file in
-  `tools/dos/games/`). All use The Elder Scrolls app's engine
-  build (em-dosbox at the same commit with
-  `tools/elderscrolls/em-dosbox-web.patch`, built by `npm run build:dos`,
-  `tools/build-dos.mjs`, in the same Docker image; a copy of the engine and
-  its source tarball goes in each app's `engine/`) and share one page
-  script, `apps/_shared/dosgame.js`: the data blocks (all fetched before the
+  episodes in DOSBox (each game after the first two is one file in
+  `tools/dos/games/`). All use one engine build: em-dosbox
+  (DOSBox SVN r4305 ported to Emscripten, GPL-2.0) at a pinned commit with
+  `tools/dos/em-dosbox-web.patch`, built by `npm run build:dos`
+  (`tools/build-dos.mjs`) with Autotools and Emscripten 4.0.10 in Docker
+  (`tools/dos/Dockerfile`); a copy of the engine and its source tarball goes
+  in each app's `engine/`. The patch links with JSPI in place of Asyncify,
+  yields to the page through a MessageChannel (a timer's 4 ms clamp halved
+  the speed) and targets 90% of the CPU, drops the splash screen and
+  DOSBox's hotkeys, and adds `web_key`, `web_frames`, `web_cycles` and
+  `web_mouse_x/y`. em-dosbox's function-array CPU cores are configured off:
+  in WebAssembly they ran at half speed. The games share one page script,
+  `apps/_shared/dosgame.js`: the data blocks (all fetched before the
   game starts, kept in IndexedDB, database named after the app), DOSBox
   with the game's folder as C: and an overlay drive on `/save/<id>` (IDBFS)
   for what the game writes, keys through `web_key` held at least two
   DOSBox frames, a controller whose buttons each hold one or more keys
   (`pad` in the app's script; the left stick and D-pad are the arrows), the
-  same on-screen buttons as Prince of Persia (`data-key`), the car's
+  on-screen buttons (`data-key`), the car's
   keyboard through a hidden field, and `?run=OTHER.EXE` to run a game's
   setup program instead. A real keyboard goes straight to SDL, which
   listens on the window, so the page doesn't inject it twice (a key down
@@ -606,26 +587,13 @@ clear them to make room.
   `data/` and the license text in the app's folder, and packs the game's
   folder with `tools/supertux/pack.mjs`; engine, data and licenses aren't
   in git, so run the build before deploying `apps`.
-  - Death Rally (`1ral11.zip`, v1.1, 7.3 MB, 1996): Remedy's, published by
-    Apogee; its LICENSE.TXT lets individuals share it without charge with
-    every file included unmodified. The zip's DRSW11.SHR is a plain zip of
-    the game's folder. The game's SETUP.EXE and settings live in DR.CFG,
-    which the page seeds into the save overlay the first time
-    (`drcfg.js`): the file as the game itself wrote it after SETUP chose a
-    Sound Blaster 16 at 220h/7/1 and Define Keyboard put accelerate on Up
-    and brake on Down, then with the machine gun moved from Ctrl to Enter
-    by the game's own byte scrambling (so the bottom button is OK in the
-    menus and the gun in a race; Ctrl held with Enter made the menus miss
-    the Enter). The menus are keyboard-driven, and the driver's licence
-    needs a nickname typed. Measured with the CPU slowed 4.5x: 60 to 65
-    fps in a race at about 19,000 cycles. Not yet tried in the car.
   - Wolfenstein 3D (`1wolf14.zip`, v1.4, 1.4 MB, 1993): id Software's,
     published by Apogee; its VENDOR.DOC encourages everyone to copy and
     pass it around without charging, all files unmodified. The zip's
     W3DSW14.SHR is Apogee's installer archive: a 58-byte header, then
     168-byte entries (name, compressed size at 0x88, DOS date and time)
     each followed by a PKWARE implode stream, unpacked by
-    `tools/dos/apogee.mjs` with `blast` from `tools/cnc/westwood.mjs`. The
+    `tools/dos/apogee.mjs` with `tools/dos/blast.mjs`. The
     game finds the Sound Blaster itself (DOSBox's BLASTER variable), so
     nothing is seeded; CONFIG.WL1 and the saves go to the overlay. The
     bottom button holds Ctrl then Enter (the game's menus read the last
@@ -853,33 +821,6 @@ clear them to make room.
   Measured with the CPU slowed 4.5x: 250-390 ms/s of main-thread work.
   The engine isn't in git, so run the build before deploying `apps`. Not
   yet tried in the car.
-- `apps/pop`: Prince of Persia (1989) on SDLPoP 1.23 (GPL-3.0-or-later),
-  compiled to WebAssembly by `npm run build:pop` (`tools/build-pop.mjs`: the
-  release's source tarball checked against its SHA-256, plus
-  `tools/pop/sdlpop-web.patch`, emcc in Docker from `tools/pop/Dockerfile`,
-  emsdk 4.0.10 with the SDL2 and SDL2_image ports; about 20 s; 1.1 MB of
-  wasm). The game's data (466 KB: the graphics, levels, sounds and OPL
-  music as SDLPoP's repository ships them; Ubisoft's, not under SDLPoP's
-  license, hosted by the user's choice) and `tools/pop/SDLPoP.ini` are
-  preloaded at `/pop`, where the game looks for them (`Module.thisProgram`
-  is `/pop/prince`). The game's own loops run inside `main()` on a stack
-  that can wait (JSPI): the patch makes `SDL_Delay` and `idle()` hand the
-  page its turn with `emscripten_sleep`, and the build uses WebAssembly
-  exceptions and longjmp (Emscripten's JavaScript ones put JS frames on the
-  stack through libpng's setjmp, where JSPI can't suspend). SDL's controller
-  support is off: the page reads one pad (the car's "Tesla Virtual
-  Gamepad", else a standard one) and sends keys, as the on-screen buttons
-  do, through `KeyboardEvent`s on the window, which SDL reads: the D-pad or
-  stick moves, the bottom button jumps, the left one crouches, the right
-  one and the shoulders are Shift (grab, careful step, sword), Start is Esc
-  (the pause menu) and Select is Enter (skips cutscenes); the patch lets
-  Shift pick in the pause menu too. SDL sizes a resizable window by the
-  canvas's CSS size, so the canvas is shown (under the loading screen)
-  before the game starts. Saves (PRINCE.SAV, QUICKSAVE.SAV, the pause
-  menu's SDLPoP.cfg) live in IDBFS at `/save`, the working directory,
-  synced every 3 s and when the page is hidden or the hub's close handshake
-  asks; hiding the page also opens the pause menu, so the hour's clock
-  stops. `window.popStats()` counts drawn frames for the e2e check.
 - `apps/neverputt`: Neverputt, 3D minigolf from the Neverball project (GPL-2.0-or-later),
   compiled to WebAssembly by `npm run build:neverputt`
   (`tools/build-neverputt.mjs`: a pinned commit's tarball, `tools/neverputt/neverputt-web.patch`,
@@ -1345,12 +1286,15 @@ clear them to make room.
 
 ```sh
 npm install
+npm run stripe:setup                    # plans and portal settings in the Stripe account of .env.local's key
+npm run test:members                    # the membership API, against FRUNK_FAKE=1 npm run dev
+npm run build:towns                     # GeoNames town lists for Postcard; output is committed, rerun only to update it
 npm run build:wasm                      # after editing apps/fractal/fractal.wat
 npm run build:doom                      # Doom and Heretic engines + Freedoom and Blasphemer (needs Docker); run before deploying apps
 npm run build:scummvm                   # ScummVM engine + free adventures (needs Docker); run before deploying apps
 npm run build:quake                     # Quake engine + LibreQuake (needs Docker); run before deploying apps
 npm run build:openttd                   # OpenTTD engine + its free base sets (needs Docker); run before deploying apps
-npm run build:dos                       # DOSBox engine + the Death Rally, Wolfenstein 3D and Commander Keen 1 shareware (needs Docker); run before deploying apps
+npm run build:dos                       # DOSBox engine + the Apogee shareware (needs Docker); run before deploying apps
 npm run build:neverball                 # Neverball engine + its level sets (needs Docker); run before deploying apps
 npm run build:fheroes2                  # fheroes2 engine for Heroes II (needs Docker); run before deploying apps
 npm run build:openarena                 # Quake III engine + OpenArena (needs Docker); run before deploying apps

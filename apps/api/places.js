@@ -1,12 +1,17 @@
 // Places within walking distance, for Pit Stop: restrooms, coffee, food,
 // shops and parks from OpenStreetMap, through the Overpass API.
 //
-//   GET ?lat=38.575&lon=-109.550&r=1000   -> { places: [...], osm: date }
+//   GET ?lat=38.575&lon=-109.550&r=1000   -> { places: [...], osm: date, via? }
 //
-// The browser can't call Overpass itself: the main server turns away browser
-// requests that don't carry a descriptive User-Agent, and the car can't set
-// one. So this function asks on the car's behalf, with a User-Agent that
-// names the site and how to reach us.
+// The Overpass server is Private.coffee's, whose terms allow commercial
+// projects (read 2026-12-04). The main server, overpass-api.de, doesn't allow
+// them, so it isn't used. When Private.coffee is down and GEOAPIFY_KEY is set,
+// Geoapify's Places API answers from the same OpenStreetMap data. Its free
+// plan allows commercial use, 3000 credits a day (about 15 an answer here),
+// with a credit to it on the page: that's the answer's "via".
+//
+// Private.coffee asks for a User-Agent that names the site and how to reach
+// it, which the car's browser can't set, so this function asks on its behalf.
 //
 // lat and lon must already be snapped to a 0.005° grid (about 500 m), and r
 // must be one of the app's distances. That keeps the number of distinct URLs
@@ -23,14 +28,14 @@ const RADII = [500, 1000, 2000];
 // Closest places kept per group, so a city's restaurants don't crowd out the restrooms
 const KEEP = { toilets: 200, cafe: 100, food: 200, shop: 100, outdoors: 100 };
 const PER_IP_PER_HOUR = 40;      // queries that miss the CDN cache
-const PER_DAY = 3000;            // all users together, well under Overpass's guidance
+const PER_DAY = 3000;            // all users together
 const AGENT = 'frunk.store Pit Stop (https://frunk.store; frunkstore@protonmail.com)';
-// The main server sheds load with a quick 504 and usually answers on a retry.
-// The mirror is asked once, a little later, in case the main server is down.
-const MAIN = 'https://overpass-api.de/api/interpreter';
-const MIRROR = 'https://maps.mail.ru/osm/tools/overpass/api/interpreter';
-const MIRROR_AFTER = 4_000;
-const DEADLINE = 55_000;
+const OVERPASS = 'https://overpass.private.coffee/api/interpreter';
+const TRIES = 3;
+const BACKUP_AFTER = 6_000;      // ms before Geoapify is asked as well
+const DEADLINE = 45_000;
+const GEOAPIFY = 'https://api.geoapify.com/v2/places';
+const GEOAPIFY_PER_DAY = 190;    // answers, to stay in its free plan
 
 const AMENITY = {
   toilets: 'toilets', cafe: 'cafe', restaurant: 'restaurant', fast_food: 'fast_food', food_court: 'food_court',
@@ -57,18 +62,47 @@ function query(lat, lon, r) {
 out center tags;`;
 }
 
-async function ask(server, q, signal) {
-  const res = await fetch(server, {
+async function overpass(q, signal) {
+  const res = await fetch(OVERPASS, {
     method: 'POST',
     headers: { 'User-Agent': AGENT, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ data: q }),
     signal,
   });
-  if (!res.ok) throw new Error(`${server} HTTP ${res.status}`);
-  const data = await res.json();
-  // A query that runs out of time or memory still answers 200, with a remark
-  if (data.remark && /error/i.test(data.remark)) throw new Error(`${server}: ${data.remark}`);
-  return data;
+  if (!res.ok) throw new Error(`overpass HTTP ${res.status}`);
+  // A server with no database, or a query that runs out of time or memory,
+  // still answers 200: with a web page, or with a remark
+  const text = await res.text();
+  if (!text.startsWith('{')) throw new Error(`overpass: ${/Error<\/strong>:([^<]{1,120})/.exec(text)?.[1].trim() ?? 'not JSON'}`);
+  const data = JSON.parse(text);
+  if (data.remark && /error/i.test(data.remark)) throw new Error(`overpass: ${data.remark}`);
+  return { elements: data.elements || [], osm: data.osm3s?.timestamp_osm_base || '' };
+}
+
+// Geoapify's answer holds each place's own OpenStreetMap tags, so it can be
+// read as Overpass's is. Two requests, so a city's restaurants don't crowd
+// out the restrooms.
+const CATEGORIES = [
+  ['amenity.toilet,amenity.drinking_water,leisure.park,leisure.playground,pet.dog_park', 100],
+  ['catering.cafe,catering.restaurant,catering.fast_food,catering.food_court,catering.ice_cream,commercial.supermarket,commercial.convenience,' +
+    'commercial.food_and_drink.bakery,commercial.food_and_drink.coffee_and_tea,healthcare.pharmacy,service.vehicle.fuel', 200],
+];
+async function geoapify(lat, lon, r, signal) {
+  const key = `places:geoapify:${new Date().toISOString().slice(0, 10)}`;
+  const [n] = await redis(['INCR', key], ['EXPIRE', key, 86400 * 2, 'NX']);
+  if (n > GEOAPIFY_PER_DAY) throw new Error('geoapify: the day\'s share is used up');
+  const answers = await Promise.all(CATEGORIES.map(async ([categories, limit]) => {
+    const query = new URLSearchParams({ categories, filter: `circle:${lon},${lat},${r}`, bias: `proximity:${lon},${lat}`, limit });
+    const res = await fetch(`${GEOAPIFY}?${query}`, { headers: { 'x-api-key': process.env.GEOAPIFY_KEY, 'User-Agent': AGENT }, signal });
+    if (!res.ok) throw new Error(`geoapify HTTP ${res.status}`);
+    return (await res.json()).features || [];
+  }));
+  const TYPE = { n: 'node', w: 'way', r: 'relation' };
+  const elements = answers.flat().map(({ properties: p }) => {
+    const { osm_id, osm_type, ...tags } = p.datasource?.raw || {};
+    return TYPE[osm_type] && { type: 'node', kind: TYPE[osm_type], id: Math.abs(osm_id), lat: p.lat, lon: p.lon, tags };
+  }).filter(Boolean);
+  return { elements, osm: '', via: 'Geoapify' };
 }
 
 // Resolves after ms, or right away when the signal aborts
@@ -78,29 +112,31 @@ const wait = (ms, signal) => new Promise(r => {
 });
 
 // First good answer wins; the other request is cancelled
-async function overpass(q) {
+async function find(lat, lon, r) {
   const stop = new AbortController();
   const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(DEADLINE)]);
-  const end = Date.now() + DEADLINE;
   const errors = [];
+  let gaveUp;
+  const failed = new Promise(resolve => { gaveUp = resolve; });
   const main = (async () => {
     for (let n = 1; ; n++) {
-      try { return await ask(MAIN, q, signal); }
+      try { return await overpass(query(lat, lon, r), signal); }
       catch (e) {
         errors.push(e.message);
-        if (signal.aborted || Date.now() + 5_000 > end) throw e;
+        if (n === TRIES || signal.aborted) { gaveUp(); throw e; }
       }
-      await wait(Math.min(1_500 * n, 5_000), signal);
+      await wait(1_000 * n, signal);
     }
   })();
-  const mirror = (async () => {
-    await wait(MIRROR_AFTER, signal);
+  const backup = (async () => {
+    if (!process.env.GEOAPIFY_KEY) throw new Error('no backup');
+    await Promise.race([wait(BACKUP_AFTER, signal), failed]);
     if (signal.aborted) throw new Error('not needed');
-    try { return await ask(MIRROR, q, signal); }
+    try { return await geoapify(lat, lon, r, signal); }
     catch (e) { errors.push(e.message); throw e; }
   })();
   try {
-    return await Promise.any([main, mirror]);
+    return await Promise.any([main, backup]);
   } catch {
     throw new Error(errors.join('; '));
   } finally {
@@ -121,7 +157,7 @@ function place(e, lat, lon) {
   if (!kind || !at) return null;
   if (t.access === 'private' || t.access === 'no') return null;
   if (kind === 'park' && !t.name) return null;   // unnamed parks are mostly lawns and verges
-  const p = { id: e.type[0] + e.id, kind, lat: +at.lat.toFixed(6), lon: +at.lon.toFixed(6), d: Math.round(dist(lat, lon, at.lat, at.lon)) };
+  const p = { id: (e.kind || e.type)[0] + e.id, kind, lat: +at.lat.toFixed(6), lon: +at.lon.toFixed(6), d: Math.round(dist(lat, lon, at.lat, at.lon)) };
   const keep = {
     name: t.name, brand: t.brand, hours: t.opening_hours, fee: t.fee, access: t.access,
     wheelchair: t.wheelchair, changing: t.changing_table, cuisine: t.cuisine,
@@ -138,7 +174,7 @@ async function overLimit(request) {
     const [n] = await redis(['INCR', key], ['EXPIRE', key, 86400 * 2, 'NX']);
     if (n > PER_DAY) return 'Pit Stop is very busy today. Try again tomorrow.';
   } catch (e) {
-    // The limits protect Overpass; if storage is down, keep serving
+    // The limits protect the servers asked; if storage is down, keep serving
     console.error('places: limit check failed:', e.message);
   }
   return '';
@@ -155,12 +191,12 @@ export async function GET(request) {
   const busy = await overLimit(request);
   if (busy) return fail(429, busy);
   try {
-    const data = await overpass(query(lat, lon, r + 450));
+    const data = await find(lat, lon, r + 450);
     const count = {};
-    const places = (data.elements || []).map(e => place(e, la, lo)).filter(Boolean)
+    const places = data.elements.map(e => place(e, la, lo)).filter(Boolean)
       .sort((a, b) => a.d - b.d)
       .filter(p => (count[GROUP[p.kind]] = (count[GROUP[p.kind]] || 0) + 1) <= KEEP[GROUP[p.kind]]);
-    return json({ places, osm: data.osm3s?.timestamp_osm_base || '' }, 200, {
+    return json({ places, osm: data.osm, via: data.via }, 200, {
       // Shops and hours change slowly; the CDN keeps a copy for a day
       'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800',
     });

@@ -55,6 +55,7 @@ let selected = null; // place id
 let loading = false;
 let reload = false;  // place or distance changed during a search: run it again
 let fetchedAt = 0;
+let via = '';            // who passed OpenStreetMap's data on, when they ask to be named
 let note = '';       // why this list isn't a fresh one
 
 function el(tag, props = {}, ...children) {
@@ -158,7 +159,7 @@ async function fetchPlaces(lat, lon, r, force) {
   const url = `/api/places?lat=${snap(lat)}&lon=${snap(lon)}&r=${r}`;
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, { cache: force ? 'no-cache' : 'default', signal: AbortSignal.timeout(WAIT) });
-    if (res.ok) return (await res.json()).places;
+    if (res.ok) return res.json();
     const error = (await res.json().catch(() => ({}))).error || `HTTP ${res.status}`;
     // OpenStreetMap's servers are often busy; one more try usually works
     if (res.status !== 503 || attempt) throw new Error(error);
@@ -206,7 +207,7 @@ function renderList() {
   const what = settings.group === 'all' ? 'places' : GROUPS[settings.group].label.toLowerCase();
   const openNow = list.filter(p => p.state?.open).length;
   $('summary').textContent = list.length
-    ? `${list.length} ${what} within ${where}${openNow ? ` · ${openNow} open now` : ''}${list.length > 150 ? ' · closest 150 shown' : ''}${Date.now() - fetchedAt > 3600_000 ? ` · list from ${ago(fetchedAt)}` : ''}`
+    ? `${list.length} ${what} within ${where}${openNow ? ` · ${openNow} open now` : ''}${list.length > 150 ? ' · closest 150 shown' : ''}${Date.now() - fetchedAt > 3600_000 ? ` · list from ${ago(fetchedAt)}` : ''}${via ? ` · Powered by ${via}` : ''}`
     : '';
   if (places.length && !list.length) setMsg(note || `No ${what} found within ${where}. Try a wider distance.`);
   else if (places.length) setMsg(note);
@@ -380,7 +381,7 @@ function open(id, keepScroll) {
       el('div', { className: 'phone' }, qr, el('p', { textContent: 'Scan for walking directions on your phone' }))),
     el('div', { className: 'cols' },
       el('div', {}, ...(side.length ? side : [el('p', { className: 'raw', textContent: 'No hours or details listed.' })]))),
-    el('div', { className: 'credit', textContent: `From OpenStreetMap. Something wrong or missing? Anyone can fix it at openstreetmap.org/${type}/${p.id.slice(1)}` }));
+    el('div', { className: 'credit', textContent: `From OpenStreetMap${via ? `, powered by ${via}` : ''}. Something wrong or missing? Anyone can fix it at openstreetmap.org/${type}/${p.id.slice(1)}` }));
   $('detail').hidden = false;
   if (!keepScroll) $('detail').scrollTop = 0;
   $('detailTools').hidden = false;
@@ -421,6 +422,7 @@ async function findAndShow(force) {
   note = '';
   if (hit && !force && Date.now() - hit.fetched < STALE) {
     places = hit.places;
+    via = hit.via;
     fetchedAt = hit.fetched;
   } else {
     setMsg('Asking OpenStreetMap what\'s nearby… The first look at a new spot can take a minute or two.');
@@ -431,14 +433,15 @@ async function findAndShow(force) {
     }
     try {
       const found = await fetchPlaces(place.lat, place.lon, r, force);
-      const entry = { key, r, fetched: Date.now(), places: found };
+      const entry = { key, r, fetched: Date.now(), places: found.places, via: found.via };
       // Newest first; drop old spots if storage is full
       const list = [entry, ...cache.filter(c => c.key !== key)].slice(0, KEEP_CACHED);
       for (let n = list.length; n > 0; n--) {
         try { localStorage.setItem(CACHE_KEY, JSON.stringify(list.slice(0, n))); break; } catch {}
       }
       if (reload) return;   // these results are for the old place or distance
-      places = found;
+      places = entry.places;
+      via = entry.via;
       fetchedAt = entry.fetched;
     } catch (e) {
       if (reload) return;
@@ -451,6 +454,7 @@ async function findAndShow(force) {
         : e instanceof TypeError ? 'Couldn\'t reach the server.' : `${e.message.replace(/\.$/, '')}.`;
       if (near) {
         places = near.places;
+        via = near.via;
         fetchedAt = near.fetched;
         note = `${why} This list was saved ${ago(near.fetched)}.`;
       } else { places = []; setMsg(`${why} Tap ↻ to try again.`); $('list').replaceChildren(); showPlace(); draw(); return; }

@@ -1,0 +1,4 @@
+Towns of the world from GeoNames (https://www.geonames.org), licensed under
+Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Changed: populated places over 1000 people only, rounded to 0.01 degrees and
+split into 10 degree cells by tools/build-towns.mjs.
