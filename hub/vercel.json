@@ -1,4 +1,6 @@
 {
+  "buildCommand": "node pages.mjs",
+  "outputDirectory": ".",
   "redirects": [
     {
       "source": "/probe",

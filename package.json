@@ -34,6 +34,7 @@
     "build:kroz": "node tools/build-kroz.mjs",
     "build:city": "node tools/build-city.mjs",
     "build:md": "node tools/build-clownmdemu.mjs",
+    "build:og": "node tools/build-og.mjs",
     "dev": "node tools/dev.mjs",
     "stripe:setup": "node tools/stripe-setup.mjs",
     "test:e2e": "node tools/e2e.mjs",

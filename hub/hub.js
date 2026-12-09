@@ -534,6 +534,10 @@ function freshFrame() {
   frame = next;
 }
 
+// The home page's title in index.html. An app's own page (pages.mjs) has a
+// longer title, for search, which it keeps when it opens with that app.
+const HOME_TITLE = 'frunk.store · Games and apps for your Tesla\'s browser';
+
 function openApp(id, { push }) {
   const app = catalog.apps.find(a => a.id === id);
   if (!app) return;   // a partner game isn't run here, so it has no /app/ link either
@@ -566,7 +570,7 @@ function openApp(id, { push }) {
 
 function closeApp() {
   runner.hidden = true;
-  document.title = 'frunk.store';
+  document.title = HOME_TITLE;
   clearTimeout(slowTimer);
   stayAwake(false);
   renderRecent();
@@ -836,11 +840,17 @@ async function init() {
   // Paths (not query strings) let analytics count each app separately.
   const deepLink = location.pathname.match(/^\/app\/([\w-]+)\/?$/)?.[1]
     ?? new URLSearchParams(location.search).get('app');
+  // The service worker keeps one copy of the page for / and every /app/x,
+  // so offline it may be another app's: its title is kept only if it's this one's.
+  const ownPage = document.querySelector('link[rel=canonical]')?.getAttribute('href').endsWith(`/app/${deepLink}`);
+  const pageTitle = document.title;
   if (deepLink && catalog.apps.some(a => a.id === deepLink)) {
     history.replaceState({ app: deepLink }, '', `/app/${deepLink}`);
     openApp(deepLink, { push: false });
-  } else if (deepLink) {
-    history.replaceState(null, '', '/');
+    if (ownPage) document.title = pageTitle;
+  } else {
+    if (deepLink) history.replaceState(null, '', '/');
+    document.title = HOME_TITLE;
   }
 }
 

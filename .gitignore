@@ -116,3 +116,7 @@ tools/.billiards-build
 apps/billiards/game
 spaces/
 youtube/
+facebook/
+# made by hub/pages.mjs at deploy (npm run dev serves them on the fly)
+hub/app/
+hub/sitemap.xml

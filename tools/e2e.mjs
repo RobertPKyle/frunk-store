@@ -520,6 +520,42 @@ await check('old ?app= link redirects to /app/ path', async () => {
   await page.waitForFunction(() => location.pathname === '/app/breakout');
 });
 
+await check('app pages have their own link previews, and the sitemap lists them', async () => {
+  const catalog = await (await fetch(base + '/catalog.json')).json();
+  const head = async path => {
+    const res = await fetch(base + path);
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    const html = await res.text();
+    const tag = (attr, name) => html.match(new RegExp(`<meta ${attr}="${name}" content="([^"]*)"`))?.[1];
+    return { html, title: tag('property', 'og:title'), image: tag('property', 'og:image'), canonical: html.match(/<link rel="canonical" href="([^"]*)"/)?.[1] };
+  };
+  // each app names itself and has its own image (npm run build:og after adding one)
+  for (const app of catalog.apps) {
+    const page = await head(`/app/${app.id}`);
+    if (!page.title?.startsWith(app.name.replace(/&/g, '&amp;').replace(/"/g, '&quot;'))) throw new Error(`/app/${app.id} og:title is "${page.title}"`);
+    if (page.canonical !== `https://frunk.store/app/${app.id}`) throw new Error(`/app/${app.id} canonical is ${page.canonical}`);
+    if (page.image !== `https://frunk.store/og/${app.id}.jpg`) throw new Error(`/app/${app.id} has no preview image of its own: run npm run build:og`);
+    if (!!app.unlisted !== page.html.includes('name="robots" content="noindex"')) throw new Error(`/app/${app.id} noindex should be ${!!app.unlisted}`);
+  }
+  const image = await fetch(base + '/og/doom.jpg');
+  if (!image.ok || image.headers.get('content-type') !== 'image/jpeg') throw new Error(`/og/doom.jpg: ${image.status} ${image.headers.get('content-type')}`);
+  const home = await head('/');
+  if (home.canonical !== 'https://frunk.store/' || !(await fetch(base + new URL(home.image).pathname)).ok) throw new Error('home page preview is wrong');
+  // an id the catalog doesn't have still gets the hub, which goes home
+  if ((await head('/app/no-such-app')).canonical !== 'https://frunk.store/') throw new Error('unknown /app/ id did not get the home page');
+  const sitemap = await (await fetch(base + '/sitemap.xml')).text();
+  const listed = catalog.apps.filter(a => !a.unlisted);
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
+  if (locs.length !== listed.length + 3 || listed.some(a => !locs.includes(`https://frunk.store/app/${a.id}`))) throw new Error(`sitemap has ${locs.length} pages for ${listed.length} apps`);
+  if (!(await (await fetch(base + '/robots.txt')).text()).includes('Sitemap: https://frunk.store/sitemap.xml')) throw new Error('robots.txt has no sitemap');
+  // the page keeps its fuller title with the app open, and the hub's own once it closes
+  await page.goto(base + '/app/breakout');
+  await page.waitForSelector('#loading', { state: 'hidden' });
+  if (await page.title() !== 'Brick Breaker · Tesla browser game · frunk.store') throw new Error(`title with the app open: ${await page.title()}`);
+  await page.click('#home');
+  await page.waitForFunction(() => document.title === 'frunk.store · Games and apps for your Tesla\'s browser');
+});
+
 await check('probe deep link + isolation inside frame', async () => {
   await page.goto(base + '/app/probe');
   const frame = await (async () => {

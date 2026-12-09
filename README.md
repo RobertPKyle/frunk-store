@@ -122,6 +122,27 @@ Apps that keep a player's own files (games sent from the phone, carts,
 worlds) ask for persistent storage when one is added, so the browser doesn't
 clear them to make room.
 
+## Link previews and search
+
+Every app has its own page at `/app/<id>`: the hub with that app open, whose
+head names the app (title, description, canonical link, Open Graph and X
+card tags, and JSON-LD), so a link posted on X, Facebook, Discord or in a
+message shows the app with its own picture, and search engines list each app
+on its own. The home page has the same tags for the site. Vercel makes the
+pages at each deploy: `hub/vercel.json` runs `node pages.mjs` as the build
+command, which copies `hub/index.html` with the app's tags in place of the
+block between the `page meta` markers, and writes `sitemap.xml` (the home
+page, the legal pages and every listed app). Both outputs are git-ignored and
+always match the `index.html` being deployed; `npm run dev` serves the same
+pages on the fly. `hub/robots.txt` points crawlers at the sitemap. An
+unlisted app's page has `noindex`.
+
+The preview pictures, 1200x630 JPEGs in `hub/og/`, are drawn in Chrome by
+`npm run build:og` from each app's icon, name and tagline (and its featured
+screenshot, if it has one) and committed. Rerun it after adding an app or
+changing one's name, tagline or icon; the e2e check fails for an app without
+its picture. `hub/og/frunk.jpg` is the site's own.
+
 ## Memberships
 
 Most apps are free. Twenty come with a monthly plan, Basic ($10) or Full
@@ -1309,6 +1330,7 @@ npm run build:lynx                      # Gearlynx for Retro Console (needs Dock
 npm run build:townpatrol                # Town Patrol's Lynx cartridge from source (needs Docker); output is committed
 npm run build:kroz                      # ASCII Quests' Kroz games from Apogee's GPL source; output is committed
 npm run build:md                        # clownmdemu for Retro Console (needs Docker); output is committed, rerun only to update it
+npm run build:og                        # link preview pictures in hub/og/ (needs Chrome); output is committed, rerun after adding or renaming an app
 npm run dev                             # hub on localhost:5173, apps on 127.0.0.1:5174
 npm run test:e2e                        # checks against the dev server
 node tools/e2e.mjs https://frunk.store  # checks against production

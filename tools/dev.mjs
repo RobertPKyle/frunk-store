@@ -12,6 +12,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SECRET, startStripeStub } from './stripe-stub.mjs';
+import { appPage, sitemap } from '../hub/pages.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 process.env.FRUNK_DEV = '1';
@@ -27,7 +28,7 @@ if (!process.env.STRIPE_SECRET_KEY) {
 }
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
-  '.json': 'application/json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ogg': 'audio/ogg', '.zip': 'application/zip',
+  '.json': 'application/json', '.xml': 'application/xml', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ogg': 'audio/ogg', '.zip': 'application/zip',
 };
 
 async function serve(dir, port, host) {
@@ -65,8 +66,19 @@ async function serve(dir, port, host) {
       }
       return;
     }
-    // mirror the hub's vercel.json rewrite of /app/:id to the shell
-    if (dir === 'hub' && /^\/app\/[\w-]+\/?$/.test(path)) path = '/index.html';
+    // the pages hub/pages.mjs writes at deploy: each app's copy of the shell,
+    // the shell itself for an id the catalog doesn't have (vercel.json's
+    // rewrite), and the sitemap
+    if (dir === 'hub' && (/^\/app\/[\w-]+\/?$/.test(path) || path === '/sitemap.xml')) {
+      const catalog = JSON.parse(await readFile(join(root, 'hub/catalog.json'), 'utf8'));
+      const body = path === '/sitemap.xml' ? sitemap(catalog)
+        : appPage(await readFile(join(root, 'hub/index.html'), 'utf8'), catalog, path.split('/')[2]);
+      if (body !== null) {
+        res.writeHead(200, { 'Content-Type': TYPES[path === '/sitemap.xml' ? '.xml' : '.html'], 'Cache-Control': 'no-store' }).end(body);
+        return;
+      }
+      path = '/index.html';
+    }
     let file = join(root, dir, path);
     try {
       let info = await stat(file);
