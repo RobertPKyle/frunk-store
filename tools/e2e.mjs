@@ -5449,7 +5449,7 @@ await check('solitaire plays offline after one visit', async () => {
     await p.goto(`${appsBase}/solitaire/`);
     const urls = ['/solitaire/', '/solitaire/app.js', '/solitaire/core.js', '/solitaire/games.js', '/solitaire/layout.js',
       '/solitaire/klondike.js', '/solitaire/spider.js', '/solitaire/freecell.js', '/solitaire/pyramid.js', '/solitaire/tripeaks.js',
-      '/_shared/cards.js', '/_shared/members.js', '/sw-register.js'];
+      '/_shared/cards.js', '/_shared/members.js', '/_shared/plans.js', '/_shared/qr.js', '/sw-register.js'];
     for (let tries = 0; ; tries++) {
       const missing = await p.evaluate(async urls => {
         const hits = await Promise.all(urls.map(url => caches.match(url)));
@@ -5758,7 +5758,7 @@ await check('card table plays offline after one visit', async () => {
     const p = await context.newPage();
     await p.goto(`${appsBase}/cards/`);
     const files = ['', 'app.js', 'tricks.js', 'hearts.js', 'hearts-bot.js', 'spades.js', 'spades-bot.js', 'euchre.js', 'euchre-bot.js', 'cribbage.js', 'cribbage-bot.js'];
-    const urls = [...files.map(f => `/cards/${f}`), '/_shared/cards.js', '/sw-register.js'];
+    const urls = [...files.map(f => `/cards/${f}`), '/_shared/cards.js', '/_shared/members.js', '/_shared/plans.js', '/_shared/qr.js', '/sw-register.js'];
     for (let tries = 0; ; tries++) {
       const missing = await p.evaluate(async urls => {
         const hits = await Promise.all(urls.map(url => caches.match(url)));
