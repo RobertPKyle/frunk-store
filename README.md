@@ -145,7 +145,7 @@ its picture. `hub/og/frunk.jpg` is the site's own.
 
 ## Memberships
 
-Most apps are free. Twenty come with a monthly plan, Basic ($10) or Full
+Most apps are free. Twenty-three come with a monthly plan, Basic ($10) or Full
 ($25, everything), or with Full for as long as a wallet holds $100 of
 $FRUNK. `apps/_shared/plans.js` has the plans, their prices and apps; the hub's
 `catalog.json` has a matching `"tier"` on each for its chip, and an e2e check
@@ -1251,6 +1251,26 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   compares the levels: Hard beats Normal and Normal beats Easy in all four
   games. The slowest Hard decision measured 28 ms with Chrome's CPU slowed
   4.5 times. Not yet tried in the car.
+- `apps/pinball`: Pinball, written for this site: Night Drive, an original
+  pinball table with a neon night-drive look: two flippers, pop bumpers,
+  slingshots, a ramp, an orbit, drop targets, a spinner, a saucer, a kickback
+  and three-ball multiball with jackpots. All of it is this site's own code:
+  no third-party code, table art or sounds. `sound.js` synthesizes every sound
+  with WebAudio as it plays (no audio files): short oscillator and noise
+  envelopes through one compressor, at most ten at once, panned by the ball's
+  position. Tap the left or right side of the screen for that flipper, or use
+  a controller. The sound and view settings (`frunk.pinball.prefs`), the high
+  score table (`frunk.pinball.scores`) and games played and best score
+  (`frunk.pinball.stats`) are kept in localStorage. The table's shape is
+  `table.js`, the physics (`physics.js`: fixed 120 Hz ticks cut into
+  substeps so a fast ball can't pass through a wall) and the rules
+  (`game.js`) are plain modules with no page, so `npm run test:pinball` plays
+  them in node: plunger powers, a flipper shot map that must reach the ramp,
+  orbit, charger and targets, bot games that must never lose a ball through
+  a wall, a search for spots where a ball could rest, and the rules
+  (multiball, jackpot, ball save, tilt, extra ball, game over). It held 60
+  fps with Chrome's CPU slowed 4.5 times. Full tier. Not yet tried in the
+  car.
 - `apps/pokeguess`: Daily Pokémon Guess. Squirdle by Fireblend (Apache
   License 2.0, github.com/Fireblend/squirdle), reworked for the car: guess
   a secret Pokémon in up to 8 tries from hints on its generation, types,

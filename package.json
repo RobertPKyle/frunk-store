@@ -43,7 +43,8 @@
     "test:mahjong": "node tools/test-mahjong.mjs",
     "test:wagon": "node tools/test-wagon.mjs",
     "test:solitaire": "node tools/test-solitaire.mjs",
-    "test:cards": "node tools/test-cards.mjs"
+    "test:cards": "node tools/test-cards.mjs",
+    "test:pinball": "node tools/test-pinball.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

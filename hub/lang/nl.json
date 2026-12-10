@@ -178,6 +178,7 @@
     "mahjong": { "name": "Mahjong", "tagline": "Hongkongse of Taiwanese regels tegen drie bots. Elke hand wordt voor je geteld, met hints, en je gaat verder waar je was." },
     "solitaire": { "name": "Patience", "tagline": "Klondike, Spider, FreeCell, Piramide en TriPeaks. Tik op een kaart om hem op zijn plek te zetten of sleep hem, met hints, onbeperkt ongedaan maken en statistieken per spel." },
     "cards": { "name": "Kaarttafel", "tagline": "Hartenjagen, Spades, Euchre en Cribbage tegen bots op drie niveaus, met hints, een scorelijst en elke hand bewaard, zodat je verdergaat waar je was." },
+    "pinball": { "name": "Flipperkast", "tagline": "Night Drive, een zelf ontworpen flipperkast: flippers, popbumpers, een ramp, een orbit, droptargets, een kickback en multiball met drie ballen. Tik op de linker- of rechterkant van het scherm of gebruik een controller." },
     "wagon": { "name": "Huifkartocht 1848", "tagline": "Leid vijf kolonisten 3200 km naar het westen met een ossenwagen: koop voorraden, steek rivieren over, jaag op voedsel en wees de wintersneeuw voor. Aanraking of controller." },
     "stockfish": { "name": "Schaken tegen Stockfish", "tagline": "Hele partijen tegen Stockfish 19, van een mild beginnersniveau tot volle sterkte. Neem zetten terug, vraag om een hint en ga later verder waar je was." },
     "chess": { "name": "Schaakpuzzel", "tagline": "Los de dagelijkse schaakpuzzel van Lichess op je scherm op." },

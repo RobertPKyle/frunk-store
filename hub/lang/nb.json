@@ -178,6 +178,7 @@
     "mahjong": { "name": "Mahjong", "tagline": "Hongkong- eller Taiwan-regler mot tre roboter. Hver hånd telles for deg, med hint, og du fortsetter der du slapp." },
     "solitaire": { "name": "Kabal", "tagline": "Klondike, Spider, FreeCell, Pyramide og TriPeaks. Trykk på et kort for å sende det dit det passer, eller dra det. Med hint, ubegrenset angring og statistikk for hvert spill." },
     "cards": { "name": "Kortbord", "tagline": "Hjerterfri, Spades, Euchre og Cribbage mot roboter på tre nivåer, med hint, poengliste og hver hånd lagret, så du fortsetter der du slapp." },
+    "pinball": { "name": "Flipperspill", "tagline": "Night Drive, et egendesignet flipperbord: flippere, pop-bumpere, en rampe, en orbit, droppmål, en kickback og multiball med tre kuler. Trykk på venstre eller høyre side av skjermen, eller bruk en kontroller." },
     "wagon": { "name": "Vogntoget 1848", "tagline": "Led fem nybyggere 3 200 km vestover med oksevogn: kjøp forsyninger, kryss elver, jakt på mat og kom fram før vintersnøen. Berøring eller kontroller." },
     "stockfish": { "name": "Sjakk mot Stockfish", "tagline": "Hele partier mot Stockfish 19, fra et snilt nybegynnernivå til full styrke. Ta tilbake trekk, be om et hint og fortsett der du slapp." },
     "chess": { "name": "Sjakkoppgave", "tagline": "Løs den daglige sjakkoppgaven fra Lichess på skjermen." },

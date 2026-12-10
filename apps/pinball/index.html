@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Pinball</title>
+<style>
+  :root { --bg: #07051a; --panel: #110a2c; --card: #1d1145; --line: rgba(255, 122, 198, .22); --text: #f6f0ff; --muted: #b3a6d6;
+          --pink: #ff3ea5; --pink2: #ff7ac6; --cyan: #29e6ff; --amber: #ffb627; --panelW: 216px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; overflow: hidden;
+               -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
+  body.padmenu button:focus { outline: 3px solid var(--cyan); outline-offset: 2px; }
+  .btn { min-height: 44px; padding: 8px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); white-space: nowrap; }
+  .btn.primary { background: var(--pink); border-color: transparent; color: #fff; font-weight: 700; }
+  [hidden] { display: none !important; }
+
+  /* ---------- start ---------- */
+  #start { display: flex; flex-direction: column; height: 100%; }
+  /* left padding keeps clear of the hub's Apps button */
+  header { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 12px 8px 110px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; flex: 1; }
+  .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px 20px; touch-action: pan-y; }
+  .hero { display: flex; gap: 16px; align-items: center; max-width: 760px; padding: 16px; border-radius: 16px;
+          background: linear-gradient(135deg, #241052, #120a2e); border: 1px solid var(--line); }
+  .hero img { width: 84px; height: 84px; flex: none; }
+  .hero p { margin: 0 0 12px; color: #e6dcff; }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .note { font-size: 13px; color: var(--muted); margin: 8px 2px 0; max-width: 62em; }
+  h2 { margin: 18px 2px 8px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  table.keys { border-collapse: collapse; font-size: 13px; color: var(--muted); margin: 4px 2px; }
+  table.keys th, table.keys td { text-align: left; padding: 3px 14px 3px 0; vertical-align: top; }
+  table.keys th { color: var(--text); font-weight: 600; }
+  ul.rules { margin: 4px 0; padding-left: 20px; font-size: 13px; color: var(--muted); max-width: 62em; }
+  ul.rules li { margin: 3px 0; }
+  ul.rules b { color: var(--text); font-weight: 600; }
+  .scores { font-size: 14px; border-collapse: collapse; margin: 4px 2px; font-variant-numeric: tabular-nums; }
+  .scores td { padding: 2px 16px 2px 0; }
+  .scores td:first-child { color: var(--muted); }
+  .scores td:nth-child(2) { font-weight: 700; letter-spacing: .1em; color: var(--cyan); }
+  .scores td:nth-child(3) { text-align: right; }
+  .legal { margin-top: 18px; font-size: 12px; color: var(--muted); user-select: text; -webkit-user-select: text; max-width: 62em; }
+  .legal p { margin: 4px 0; }
+
+  /* ---------- the game ---------- */
+  #player { position: fixed; inset: 0; display: grid; grid-template-columns: var(--panelW) minmax(0, 1fr); background: #06040f; touch-action: none; }
+  #panel { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 62px 10px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow: hidden; }
+  #dmd { display: block; width: 100%; aspect-ratio: 4 / 1; border-radius: 6px; background: #0c0605; box-shadow: 0 0 0 2px #2a1d10, 0 0 18px rgba(255, 154, 42, .15); }
+  #best { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .tool { min-height: 46px; padding: 4px 6px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+  .tool:active { background: #34205f; }
+  .tools .wide { grid-column: span 2; }
+  #nudgeBtn { flex: 1 1 0; min-height: 56px; max-height: 140px; border-radius: 16px; background: rgba(255, 182, 39, .14); border: 2px solid rgba(255, 182, 39, .45); font-weight: 800; font-size: 16px; color: var(--amber); }
+  body.pad #nudgeBtn { display: none; }
+  #help { font-size: 12px; color: var(--muted); line-height: 1.35; }
+  #field { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  #pf { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .hint { position: absolute; bottom: 10px; padding: 6px 12px; border-radius: 999px; background: rgba(8, 5, 24, .62); border: 1px solid rgba(255, 255, 255, .18);
+          font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, .8); pointer-events: none; }
+  #hintL { left: 10px; } #hintR { right: 10px; }
+  body.pad .hint.touch { display: none; }
+  #launchHint { position: absolute; top: 14px; right: 12px; max-width: 46%; text-align: right; padding: 8px 12px; border-radius: 12px;
+                background: rgba(8, 5, 24, .72); border: 1px solid rgba(41, 230, 255, .4); color: var(--cyan); font-size: 13px; font-weight: 700; pointer-events: none; }
+
+  /* ---------- overlays ---------- */
+  .overlay { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 64px 16px 16px; background: rgba(4, 2, 14, .84); }
+  .sheet { display: flex; flex-direction: column; gap: 10px; min-width: 280px; max-width: 520px; max-height: 100%; overflow-y: auto; padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+  .sheet h2 { margin: 0; font-size: 20px; color: var(--text); letter-spacing: 0; text-transform: none; }
+  .sheet p { margin: 0; color: #e6dcff; }
+  .sheet .row { gap: 10px; }
+  #finalScore { font-size: 30px; font-weight: 800; color: var(--cyan); font-variant-numeric: tabular-nums; }
+  #initials { display: flex; gap: 10px; align-items: center; }
+  .letter { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .letter b { font-size: 30px; width: 40px; text-align: center; color: var(--amber); }
+  .letter button { width: 48px; min-height: 40px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+
+  @media (orientation: portrait) {
+    #player { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    #panel { padding: 62px 10px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
+    #dmd { max-width: 360px; margin: 0 auto; }
+    #nudgeBtn { flex: none; }
+    #help { display: none; }
+  }
+</style>
+</head>
+<body>
+<section id="start">
+  <header>
+    <h1>Pinball</h1>
+    <button class="btn primary" id="play" type="button">Play</button>
+  </header>
+  <div class="scroll">
+    <div class="hero">
+      <img src="icon.svg" alt="">
+      <div>
+        <p>Night Drive, a pinball table made for this site. Pull back the plunger, keep the ball alive with the flippers, charge the battery with ramps, orbits and the D-R-I-V-E targets, then shoot the charger for three-ball multiball.</p>
+        <div class="row">
+          <button class="btn primary" id="play2" type="button">Play</button>
+        </div>
+        <p class="note">Three balls a game. Each new ball gets a few seconds of ball save.</p>
+      </div>
+    </div>
+    <h2>Controls</h2>
+    <table class="keys">
+      <tr><th></th><th>Touch</th><th>Controller</th><th>Keyboard</th></tr>
+      <tr><td>Left flipper</td><td>Hold the left side</td><td>LB, LT, D-pad left or X</td><td>Left Shift, Z or Left arrow</td></tr>
+      <tr><td>Right flipper</td><td>Hold the right side</td><td>RB, RT, D-pad right or B</td><td>Right Shift, / or Right arrow</td></tr>
+      <tr><td>Plunger</td><td>Hold the right side, let go</td><td>Hold A or D-pad down, let go</td><td>Hold Space or Down arrow, let go</td></tr>
+      <tr><td>Nudge the table</td><td>Nudge</td><td>Y or D-pad up</td><td>N or Up arrow</td></tr>
+      <tr><td>Pause</td><td>Pause</td><td>Start</td><td>P or Esc</td></tr>
+    </table>
+    <p class="note">The longer you hold the plunger, the harder the ball goes. Nudging helps a ball out of trouble, but nudge too often and the table tilts: the flippers go dead and the ball's bonus is lost.</p>
+    <h2>Scoring</h2>
+    <ul class="rules">
+      <li><b>R-U-N lanes</b> at the top: light all three for a bonus multiplier, up to 6X. The flippers move the lit lanes. Right after a launch, the flashing lane is a <b>skill shot</b>.</li>
+      <li><b>D-R-I-V-E targets</b>: knock all five down to charge the battery. Every third set lights <b>Extra Ball</b> at the charger.</li>
+      <li><b>Ramp, orbit and charger</b> charge the battery too. Roll through an inlane first and the next ramp or orbit in 3 seconds scores double.</li>
+      <li><b>Full battery</b> lights Supercharge. Shoot the charger for <b>multiball</b>: every ramp is a jackpot, and three jackpots light the <b>super jackpot</b> at the charger.</li>
+      <li>Light all four <b>inlanes and outlanes</b> to relight the <b>kickback</b>, which saves a ball from the left outlane.</li>
+      <li>Every shot adds <b>miles</b>, paid as a bonus when the ball drains, times the multiplier.</li>
+    </ul>
+    <h2>High scores</h2>
+    <table class="scores" id="scoreList"></table>
+    <p class="note" id="noScores">No games yet.</p>
+    <div class="legal">
+      <p>Night Drive is an original game written for frunk.store: the table, its art and its rules. The sounds are made by the browser as you play; there are no recorded sounds or outside code.</p>
+      <p>Play only while parked.</p>
+    </div>
+  </div>
+</section>
+
+<section id="player" hidden>
+  <div id="panel">
+    <canvas id="dmd" aria-label="Score display"></canvas>
+    <div id="best"></div>
+    <div class="tools">
+      <button class="tool" id="pauseBtn" type="button">Pause</button>
+      <button class="tool" id="soundBtn" type="button">Sound on</button>
+      <button class="tool" id="viewBtn" type="button">Whole table</button>
+      <button class="tool" id="inputBtn" type="button"></button>
+    </div>
+    <button id="nudgeBtn" type="button">Nudge</button>
+    <div id="help"></div>
+  </div>
+  <div id="field">
+    <canvas id="pf"></canvas>
+    <div class="hint touch" id="hintL">◀ Left flipper</div>
+    <div class="hint touch" id="hintR">Right flipper ▶</div>
+    <div id="launchHint" hidden></div>
+  </div>
+</section>
+
+<section id="pause" class="overlay" hidden aria-labelledby="pauseTitle">
+  <div class="sheet">
+    <h2 id="pauseTitle">Paused</h2>
+    <div class="row">
+      <button class="btn primary" id="resumeBtn" type="button">Resume</button>
+      <button class="btn" id="restartBtn" type="button">New game</button>
+      <button class="btn" id="quitBtn" type="button">Quit</button>
+    </div>
+  </div>
+</section>
+
+<section id="over" class="overlay" hidden aria-labelledby="overTitle">
+  <div class="sheet">
+    <h2 id="overTitle">Game over</h2>
+    <div id="finalScore"></div>
+    <div id="enter" hidden>
+      <p>A high score! Your initials:</p>
+      <div id="initials"></div>
+      <div class="row" style="margin-top: 10px">
+        <button class="btn primary" id="saveName" type="button">Save</button>
+      </div>
+    </div>
+    <table class="scores" id="overScores"></table>
+    <div class="row" id="overButtons">
+      <button class="btn primary" id="againBtn" type="button">Play again</button>
+      <button class="btn" id="doneBtn" type="button">Done</button>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="app.js"></script>
+<script src="/sw-register.js"></script>
+</body>
+</html>

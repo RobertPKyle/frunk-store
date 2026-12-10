@@ -4,7 +4,7 @@
     { "id": "consoles", "apps": ["retro", "arcade", "tic80"] },
     { "id": "shooters", "apps": ["doom", "wolf3d", "duke3d", "quake", "heretic", "rott", "blake", "openarena"] },
     { "id": "platformers", "apps": ["keen1", "keen4", "cosmo", "duke2", "hocus", "supertux", "roguerogue"] },
-    { "id": "arcade", "apps": ["breakout", "critter", "sopwith", "neverball", "neverputt", "billiards", "webq3-memecoin", "webq3-surge"] },
+    { "id": "arcade", "apps": ["pinball", "breakout","critter", "sopwith", "neverball", "neverputt", "billiards", "webq3-memecoin", "webq3-surge"] },
     { "id": "puzzles", "apps": ["puzzles", "solitaire", "cards", "chess", "stockfish", "mahjong", "pokeguess", "rocks"] },
     { "id": "strategy", "apps": ["openttd", "city", "fheroes2", "blocks", "craft4k", "hoodfellas"] },
     { "id": "adventure", "apps": ["adventure", "text", "ascii", "wagon"] },
@@ -718,6 +718,20 @@
       "icon": "/cards/icon.svg",
       "added": "2026-12-09",
       "input": "touch",
+      "tags": [
+        "Game",
+        "Offline"
+      ]
+    },
+    {
+      "id": "pinball",
+      "name": "Pinball",
+      "tier": "full",
+      "tagline": "Night Drive, an original pinball table: flippers, pop bumpers, a ramp, an orbit, drop targets, a kickback and three-ball multiball. Tap either side of the screen or use a controller.",
+      "path": "/pinball/",
+      "icon": "/pinball/icon.svg",
+      "added": "2026-12-10",
+      "input": "both",
       "tags": [
         "Game",
         "Offline"

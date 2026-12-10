@@ -5778,6 +5778,124 @@ await check('card table plays offline after one visit', async () => {
   }
 });
 
+await check('pinball launches by controller and touch, flips by both, nudges and pauses', async () => {
+  await openFromHub(/^Pinball$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/pinball/'));
+  const read = () => frame().evaluate(() => {
+    const g = window.pinball.game;
+    return g && { ...window.pinball.state(), flip: g.world.flippers.map(f => f.held), y: g.world.balls[0]?.y, pull: g.world.plunger.pull, tilt: g.tiltMeter };
+  });
+  const until = async (what, fn, ms = 10000) => {
+    for (const t = Date.now(); Date.now() - t < ms; await page.waitForTimeout(80)) if (await fn(await read())) return;
+    throw new Error(`no ${what}: ${JSON.stringify(await read())}`);
+  };
+  // a touch at a fraction of the table canvas's width, in the frame's own coordinates
+  const touch = (type, fx) => frame().evaluate(([type, fx]) => {
+    const pf = document.getElementById('pf'), r = pf.getBoundingClientRect();
+    pf.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * fx, clientY: r.top + r.height * 0.8, pointerId: 7, pointerType: 'touch', bubbles: true, cancelable: true }));
+  }, [type, fx]);
+  // the ball back onto the plunger, or held still in the charger
+  const toLane = () => frame().evaluate(() => { const b = window.pinball.game.world.balls[0]; Object.assign(b, { mode: 'play', x: 560, y: 1100, vx: 0, vy: 0, auto: false }); });
+  const hold = () => frame().evaluate(() => { const g = window.pinball.game, b = g.world.balls[0], s = g.table.pits[0]; Object.assign(b, { mode: 'held', x: s.x, y: s.y, vx: 0, vy: 0 }); });
+
+  await frame().evaluate(carPads);
+  await app.locator('#play').first().click();
+  await until('a ball in the shooter lane', s => s.waiting && !s.paused);
+  // plunger by controller: hold A (button 1 on the Tesla copy), let go
+  await frame().evaluate(() => window.hold(1, true));
+  await until('the plunger pulled back by controller', s => s.pull > 0.5);
+  await frame().evaluate(() => window.hold(1, false));
+  await until('the ball up the lane', s => !s.waiting && s.y < 900);
+  // plunger by touch: hold the right half, let go
+  await toLane();
+  await until('the ball back on the plunger', s => s.waiting);
+  await touch('pointerdown', 0.8);
+  await until('the plunger pulled back by touch', s => s.pull > 0.3);
+  await frame().evaluate(() => dispatchEvent(new PointerEvent('pointerup', { pointerId: 7, pointerType: 'touch', bubbles: true })));
+  await until('the ball launched by touch', s => !s.waiting && s.y < 900);
+  // flippers by touch, one half of the table each, with the ball parked
+  await hold();
+  for (const [side, x] of [[0, 0.2], [1, 0.8]]) {
+    await touch('pointerdown', x);
+    await until(`flipper ${side} up by touch`, s => s.flip[side] && !s.flip[1 - side]);
+    await frame().evaluate(() => dispatchEvent(new PointerEvent('pointerup', { pointerId: 7, pointerType: 'touch', bubbles: true })));
+    await until(`flipper ${side} down after the touch`, s => !s.flip[side]);
+  }
+  // flippers by controller: LB and RB
+  await frame().evaluate(() => { window.hold(4, true); window.hold(5, true); });
+  await until('both flippers up by controller', s => s.flip[0] && s.flip[1]);
+  await frame().evaluate(() => { window.hold(4, false); window.hold(5, false); });
+  await until('both flippers down', s => !s.flip[0] && !s.flip[1]);
+  // nudge: Y (button 3)
+  await frame().evaluate(() => window.press(3));
+  await until('a nudge', s => s.tilt > 0);
+  // pause and resume with Start
+  await frame().evaluate(() => window.press(9));
+  await until('paused', s => s.paused);
+  if (!(await app.locator('#pause').isVisible())) throw new Error('no pause sheet');
+  const t = await frame().evaluate(() => window.pinball.game.time);
+  await page.waitForTimeout(500);
+  if (await frame().evaluate(() => window.pinball.game.time) !== t) throw new Error('the game ran while paused');
+  await frame().evaluate(() => window.press(9));
+  await until('resumed', s => !s.paused);
+  await page.screenshot({ path: shots + 'pinball.png' });
+});
+
+await check('pinball plays to game over, saves initials to the high scores and shows them', async () => {
+  await openFromHub(/^Pinball$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/pinball/'));
+  await frame().evaluate(() => localStorage.removeItem('frunk.pinball.scores'));
+  await app.locator('#play').first().click();
+  await frame().waitForFunction(() => window.pinball.state()?.waiting);
+  // lose every ball at once: no ball save, every ball straight down the drain
+  await frame().evaluate(() => {
+    const g = window.pinball.game;
+    g.score = 123450;
+    const loop = setInterval(() => {
+      if (g.over) return clearInterval(loop);
+      g.ballSave = 0; g.autoQueue = 0;
+      for (const b of g.world.balls) { b.mode = 'play'; b.x = 280; b.y = 1300; }
+    }, 50);
+  });
+  await app.locator('#enter').waitFor({ timeout: 30000 });
+  await app.locator('.letter button').first().click();   // A -> B
+  await app.locator('#saveName').click();
+  const saved = await frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.pinball.scores')));
+  if (saved?.[0]?.n !== 'BAA' || saved[0].s < 123450) throw new Error(`high score not saved: ${JSON.stringify(saved)}`);
+  await app.locator('#doneBtn').click();
+  await app.locator('#scoreList td', { hasText: 'BAA' }).waitFor();
+  const stats = await frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.pinball.stats')));
+  if (!(stats?.games >= 1)) throw new Error(`no games counted: ${JSON.stringify(stats)}`);
+});
+
+await check('pinball plays offline after one visit', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 } });
+  try {
+    const p = await context.newPage();
+    await p.addInitScript(() => { try { localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {} });
+    await p.goto(`${appsBase}/pinball/`);
+    const urls = ['/pinball/', '/pinball/app.js', '/pinball/game.js', '/pinball/physics.js', '/pinball/table.js', '/pinball/render.js',
+      '/pinball/sound.js', '/_shared/members.js', '/_shared/plans.js', '/_shared/qr.js', '/_shared/inputswap.js', '/_shared/padmenu.js', '/sw-register.js'];
+    for (let tries = 0; ; tries++) {
+      const missing = await p.evaluate(async urls => {
+        const hits = await Promise.all(urls.map(url => caches.match(url)));
+        return urls.filter((_, i) => !hits[i]);
+      }, urls);
+      if (!missing.length) break;
+      if (tries === 120) throw new Error(`not cached: ${missing}`);
+      await p.waitForTimeout(250);
+    }
+    await context.setOffline(true);
+    await p.reload();
+    await p.locator('#play').click();
+    await p.waitForFunction(() => window.pinball.state()?.waiting);
+  } finally {
+    await context.close();
+  }
+});
+
 await check('no console or page errors', async () => {
   // headless Chrome may log a GPU stall warning for readPixels; ignore those
   const real = errors.filter(e => !/GPU stall|swiftshader/i.test(e));

@@ -24,7 +24,7 @@ export const PLANS = {
     apps: {
       doom: 'Freedoom', quake: 'LibreQuake', openarena: 'OpenArena', openttd: 'OpenTTD', fheroes2: 'fheroes2', neverball: 'Neverball',
       neverputt: 'Neverputt', billiards: 'Billiards', blocks: 'Block Builder',
-      solitaire: 'Solitaire', cards: 'Card Table',
+      solitaire: 'Solitaire', cards: 'Card Table', pinball: 'Pinball',
     },
   },
 };
