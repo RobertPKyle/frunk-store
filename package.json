@@ -41,7 +41,9 @@
     "build:towns": "node tools/build-towns.mjs",
     "test:members": "node tools/test-members.mjs",
     "test:mahjong": "node tools/test-mahjong.mjs",
-    "test:wagon": "node tools/test-wagon.mjs"
+    "test:wagon": "node tools/test-wagon.mjs",
+    "test:solitaire": "node tools/test-solitaire.mjs",
+    "test:cards": "node tools/test-cards.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

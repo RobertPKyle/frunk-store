@@ -5251,6 +5251,533 @@ await check('hub and a cached app open offline and on a slow connection', async 
   }
 });
 
+await check('solitaire plays klondike by tap and drag, undoes, finishes a won deal, keeps stats and resumes', async () => {
+  await openFromHub(/^Solitaire$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/solitaire/'));
+  const game = () => frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.solitaire.game')));
+  const put = state => frame().evaluate(st => {
+    localStorage.setItem('frunk.solitaire.game', JSON.stringify(st));
+    location.reload();
+  }, state);
+  const card = id => app.locator(`#board .card[data-id="${id}"]`);
+  const settle = () => frame().waitForFunction(() => !document.getAnimations().length);
+  // cards.js numbering: suit * 13 + rank - 1, suits spades, hearts, diamonds, clubs
+  const C = { AS: 0, KS: 12, QS: 11, '7H': 19, KH: 25, '5D': 30, '6C': 44 };
+
+  // a first visit opens on the game list
+  await frame().evaluate(() => {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('frunk.solitaire.')) localStorage.removeItem(k);
+    location.reload();
+  });
+  await app.locator('[data-play="klondike"][data-opt="1"]').click();
+  await app.locator('#board .card').nth(51).waitFor({ state: 'attached' });
+  if (await app.locator('#board .card').count() !== 52) throw new Error('Klondike dealt the wrong number of cards');
+
+  // a set deal: 5♦ face down under 6♣, 7♥, A♠ and K♥ face up, the rest in the stock
+  const start = await frame().evaluate(async C => {
+    const K = await import('/solitaire/klondike.js');
+    const s = K.deal(1, 1);
+    const used = [C['5D'], C['6C'], C['7H'], C.AS, C.KH];
+    for (const t of K.tableau) { s.piles[t] = []; s.down[t] = 0; }
+    s.piles.t0 = [C['5D'], C['6C']]; s.down.t0 = 1;
+    s.piles.t1 = [C['7H']];
+    s.piles.t2 = [C.AS];
+    s.piles.t3 = [C.KH];
+    // aces and twos at the bottom of the stock, so nothing goes up by itself
+    s.piles.stock = Array.from({ length: 52 }, (_, i) => i).filter(c => !used.includes(c)).sort((a, b) => (b % 13 <= 1) - (a % 13 <= 1));
+    s.piles.waste = [];
+    return s;
+  }, C);
+  await put(start);
+  await card(C.AS).waitFor();
+
+  // a tap sends the ace up to a foundation
+  await card(C.AS).click();
+  await settle();
+  let s = await game();
+  if (s.piles.f0.join() !== String(C.AS)) throw new Error(`the ace didn't go up: ${JSON.stringify(s.piles)}`);
+
+  // a drag puts the 6♣ on the 7♥ and turns the 5♦ over
+  const from = await card(C['6C']).boundingBox(), to = await card(C['7H']).boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + 12);
+  await page.mouse.down();
+  for (let k = 1; k <= 8; k++) await page.mouse.move(from.x + from.width / 2 + (to.x - from.x) * k / 8, from.y + 12 + (to.y + 30 - from.y) * k / 8);
+  await page.mouse.up();
+  await settle();
+  s = await game();
+  if (s.piles.t1.join() !== [C['7H'], C['6C']].join() || s.down.t0 !== 0) throw new Error(`drag failed: t0 ${s.piles.t0} (${s.down.t0} down), t1 ${s.piles.t1}`);
+  if (await card(C['5D']).evaluate(el => el.classList.contains('down'))) throw new Error('the 5♦ is still face down');
+  if (s.moves !== 2) throw new Error(`2 moves, counted ${s.moves}`);
+
+  // undo puts it back, face down again; a tap then finds the same place
+  await app.locator('#undoBtn').click();
+  s = await game();
+  if (s.piles.t0.join() !== [C['5D'], C['6C']].join() || s.down.t0 !== 1 || s.moves !== 1) throw new Error(`undo failed: ${JSON.stringify(s.piles.t0)} ${s.down.t0} ${s.moves}`);
+  await card(C['6C']).click();
+  await settle();
+  s = await game();
+  if (s.piles.t1.at(-1) !== C['6C']) throw new Error('a tap didn\'t put the 6♣ on the 7♥');
+
+  // the stock turns a card; a hint marks a card
+  const top = s.piles.stock.at(-1);
+  await card(top).click();
+  await settle();
+  s = await game();
+  if (s.piles.waste.at(-1) !== top) throw new Error('the stock didn\'t turn');
+  await app.locator('#hintBtn').click();
+  await app.locator('#board .card.hint').first().waitFor();
+  await app.locator('#note').filter({ hasText: /\S/ }).waitFor();
+
+  // reloading resumes the same game, clock and all
+  const before = await game();
+  await frame().evaluate(() => location.reload());
+  await card(top).waitFor();
+  const after = await game();
+  if (JSON.stringify(after.piles) !== JSON.stringify(before.piles) || after.moves !== before.moves) throw new Error('reloading changed the game');
+  if (await app.locator('#moves').textContent() !== `${before.moves} moves`) throw new Error('the move count is wrong after reloading');
+
+  // nothing fits off the screen: every card is inside the board
+  const off = await frame().evaluate(() => [...document.querySelectorAll('#board .card')].filter(c => {
+    const r = c.getBoundingClientRect();
+    return r.right > innerWidth + 1 || r.bottom > innerHeight + 1;
+  }).length);
+  if (off) throw new Error(`${off} cards off screen`);
+  await page.screenshot({ path: shots + 'solitaire-klondike.png' });
+
+  // a nearly won deal: all face up, so Finish plays it out
+  const near = await frame().evaluate(async C => {
+    const K = await import('/solitaire/klondike.js');
+    const s = K.deal(1, 2);
+    for (const t of K.tableau) { s.piles[t] = []; s.down[t] = 0; }
+    s.piles.stock = []; s.piles.waste = [];
+    s.piles.f0 = Array.from({ length: 10 }, (_, r) => r);          // A-10♠
+    s.piles.f1 = Array.from({ length: 11 }, (_, r) => 13 + r);     // A-J♥
+    s.piles.f2 = Array.from({ length: 13 }, (_, r) => 26 + r);
+    s.piles.f3 = Array.from({ length: 13 }, (_, r) => 39 + r);
+    s.piles.t0 = [C.KS, 13 + 11, 10];   // K♠ Q♥ J♠
+    s.piles.t1 = [C.KH, C.QS];
+    return s;
+  }, C);
+  await put(near);
+  await app.locator('#note button', { hasText: 'Finish' }).click();
+  await app.locator('#win').filter({ hasText: 'You won' }).waitFor();
+  s = await game();
+  if (s.over !== 'won' || s.piles.f0.length + s.piles.f1.length + s.piles.f2.length + s.piles.f3.length !== 52) throw new Error('Finish didn\'t win');
+  await page.screenshot({ path: shots + 'solitaire-won.png' });
+
+  // the statistics count both deals played, the one won, the streak and a time
+  const stats = await frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.solitaire.stats')));
+  const k = stats['klondike-1'];
+  if (k.played !== 2 || k.won !== 1 || k.streak !== 1 || !(k.best > 0)) throw new Error(`stats ${JSON.stringify(stats)}`);
+  await frame().evaluate(() => location.reload());
+  await app.locator('#win').waitFor();
+  await app.locator('#menuBtn').click();
+  await app.locator('[data-menu="stats"]').click();
+  const cells = await app.locator('#statsBox tr', { hasText: 'Klondike, draw 1' }).locator('td').allTextContents();
+  if (cells.slice(1, 4).join() !== '2,1,50%') throw new Error(`stats row: ${cells}`);
+  await app.locator('#stats [data-close]').click();
+
+  // a new deal from the win
+  await app.locator('#win [data-win="new"]').click();
+  await app.locator('#win').waitFor({ state: 'detached' });
+  s = await game();
+  if (s.moves !== 0 || s.over || s.piles.stock.length !== 24) throw new Error('no new deal after the win');
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+});
+
+await check('solitaire deals freecell by number, as in windows', async () => {
+  await openFromHub(/^Solitaire$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/solitaire/'));
+  const game = () => frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.solitaire.game')));
+  await app.locator('#menuBtn').click();
+  await app.locator('[data-menu="games"]').click();
+  // out of range is refused
+  await app.locator('#dealNo').fill('0');
+  await app.locator('#dealNo').press('Enter');
+  if (await app.locator('#start').isHidden()) throw new Error('deal 0 was accepted');
+  // deal 617: its first row is 7♦ A♦ 5♣ 3♠ 5♠ 8♣ 2♦ A♥
+  await app.locator('#dealNo').fill('617');
+  await app.locator('.deal-no button').click();
+  await app.locator('#gameOpt').filter({ hasText: 'Deal 617' }).waitFor();
+  const s = await game();
+  const row = ['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7'].map(t => s.piles[t][0]);
+  const want = [32, 26, 43, 2, 4, 46, 27, 13];   // 7♦ A♦ 5♣ 3♠ 5♠ 8♣ 2♦ A♥
+  if (s.game !== 'freecell' || s.seed !== 617 || row.join() !== want.join()) throw new Error(`deal 617 starts ${row}`);
+  // a tap moves a card into a free cell or onto a column, and the game remembers the number
+  await app.locator(`#board .card[data-id="${s.piles.t7.at(-1)}"]`).click();
+  await frame().waitForFunction(() => JSON.parse(localStorage.getItem('frunk.solitaire.game')).moves === 1);
+  await app.locator('#menuBtn').click();
+  await app.locator('[data-menu="restart"]').click();
+  await app.locator('[data-menu="restart"]').click();   // a game under way asks twice
+  await frame().waitForFunction(() => JSON.parse(localStorage.getItem('frunk.solitaire.game')).moves === 0);
+  if ((await game()).seed !== 617) throw new Error('restart changed the deal');
+  await page.screenshot({ path: shots + 'solitaire-freecell.png' });
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+});
+
+await check('solitaire deals every game on screen', async () => {
+  await openFromHub(/^Solitaire$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/solitaire/'));
+  for (const [game, opt, cards] of [['spider', 2, 104], ['pyramid', 0, 52], ['tripeaks', 0, 52], ['klondike', 3, 52]]) {
+    await app.locator('#menuBtn').click();
+    await app.locator('[data-menu="games"]').click();
+    await app.locator(`[data-play="${game}"]${opt ? `[data-opt="${opt}"]` : ''}`).click();
+    await frame().waitForFunction(n => document.querySelectorAll('#board .card').length === n && !document.getAnimations().length, cards);
+    const off = await frame().evaluate(() => [...document.querySelectorAll('#board .card')].filter(c => {
+      const r = c.getBoundingClientRect();
+      return r.left < 0 || r.top < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1;
+    }).length);
+    if (off) throw new Error(`${game}: ${off} cards off screen`);
+    // the hint always has something to say on a fresh deal
+    await app.locator('#hintBtn').click();
+    await app.locator('#note').waitFor();
+    await page.screenshot({ path: shots + `solitaire-${game}.png` });
+  }
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+});
+
+await check('solitaire plays offline after one visit', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 } });
+  try {
+    const p = await context.newPage();
+    await p.goto(`${appsBase}/solitaire/`);
+    const urls = ['/solitaire/', '/solitaire/app.js', '/solitaire/core.js', '/solitaire/games.js', '/solitaire/layout.js',
+      '/solitaire/klondike.js', '/solitaire/spider.js', '/solitaire/freecell.js', '/solitaire/pyramid.js', '/solitaire/tripeaks.js',
+      '/_shared/cards.js', '/_shared/members.js', '/sw-register.js'];
+    for (let tries = 0; ; tries++) {
+      const missing = await p.evaluate(async urls => {
+        const hits = await Promise.all(urls.map(url => caches.match(url)));
+        return urls.filter((_, i) => !hits[i]);
+      }, urls);
+      if (!missing.length) break;
+      if (tries === 120) throw new Error(`not cached: ${missing}`);
+      await p.waitForTimeout(250);
+    }
+    await context.setOffline(true);
+    await p.reload();
+    await p.locator('[data-play="klondike"][data-opt="1"]').click();
+    await p.waitForFunction(() => document.querySelectorAll('#board .card').length === 52);
+  } finally {
+    await context.close();
+  }
+});
+
+await check('card table plays hearts through the pass and a few tricks, then resumes after a reload', async () => {
+  await openFromHub(/^Card Table$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/cards/'));
+  const game = () => frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.cards.game.hearts')));
+  // the first visit opens on the choice of games
+  await app.locator('[data-game="hearts"]').click();
+  await app.locator('[data-group="level"][data-value="0"]').click();
+  await app.locator('#startBtn').click();
+  await app.locator('#hand [data-card]').first().waitFor();
+  await frame().evaluate(() => { localStorage.setItem('frunk.cards.prefs', JSON.stringify({ fast: true, sound: false })); location.reload(); });
+  await app.locator('#hand [data-card]').first().waitFor();
+
+  // all 13 cards are on screen, at the car's width
+  const off = await frame().evaluate(() => [...document.querySelectorAll('#hand [data-card]')].filter(b => {
+    const r = b.getBoundingClientRect();
+    return r.left < 0 || r.right > innerWidth || r.bottom > innerHeight + 1;
+  }).length);
+  if (off) throw new Error(`${off} cards of the hand are off screen`);
+  if (await app.locator('#hand [data-card]').count() !== 13) throw new Error('the hand is not 13 cards');
+
+  // pass three cards left; the three that come back are marked
+  const before = await game();
+  if (before.phase !== 'pass' || before.passDir !== 0) throw new Error(`expected a pass to the left, got ${before.phase} ${before.passDir}`);
+  for (const i of [12, 11, 10]) await app.locator('#hand [data-card]').nth(i).click();
+  await app.locator('[data-act="give"]').click();
+  await app.locator('#hand .new').first().waitFor();
+  const passed = await game();
+  if (passed.phase !== 'play' || passed.received[0].length !== 3) throw new Error(`the pass didn't happen: ${passed.phase}`);
+  if (await app.locator('#hand .new').count() !== 3) throw new Error('the cards passed in are not marked');
+  if (!passed.passing[0].every(c => passed.hands[1].includes(c))) throw new Error('the cards passed did not reach the left');
+
+  // play until three tricks are done, checking that only legal cards can be played
+  const started = Date.now();
+  for (let reloaded = false; ;) {
+    if (Date.now() - started > 60000) throw new Error('three tricks took too long');
+    const s = await game();
+    const mine = await frame().evaluate(() => document.body.classList.contains('my-turn'));
+    if (s.won.reduce((a, b) => a + b, 0) >= 3 && !reloaded && mine) {
+      // the state survives a reload mid-hand, at the player's turn so no bot moves meanwhile
+      const at = await game();
+      await frame().evaluate(() => location.reload());
+      await app.locator('#hand [data-card]').first().waitFor();
+      const after = await game();
+      if (after.hands.map(h => h.join()).join('|') !== at.hands.map(h => h.join()).join('|')) throw new Error('reloading changed the hands');
+      if (after.scores.join() !== at.scores.join() || after.won.join() !== at.won.join()) throw new Error('reloading changed the score');
+      if (await app.locator('#hand [data-card]').count() !== after.hands[0].length) throw new Error('the hand on screen does not match the saved one');
+      reloaded = true;
+      continue;
+    }
+    if (reloaded && s.won.reduce((a, b) => a + b, 0) >= 4) break;
+    if (mine) {
+      const legal = await frame().evaluate(async () => {
+        const m = await import('/cards/hearts.js');
+        const st = JSON.parse(localStorage.getItem('frunk.cards.game.hearts'));
+        return m.legalPlays(st, 0);
+      });
+      const enabled = await app.locator('#hand [data-card]:not(.dim)').evaluateAll(bs => bs.map(b => Number(b.dataset.card)));
+      if (enabled.sort().join() !== legal.sort().join()) throw new Error(`cards offered ${enabled} but legal ${legal}`);
+      const card = app.locator('#hand [data-card]:not(.dim)').first();
+      await card.click();
+      await app.locator('#hand .up').waitFor();
+      await app.locator('[data-act="play"]').click();
+      continue;
+    }
+    await page.waitForTimeout(40);
+  }
+  if (await app.locator('[data-act="peek"]').count()) {
+    await app.locator('[data-act="peek"]').click();
+    await app.locator('#info').filter({ hasText: 'Last trick' }).waitFor();
+    await app.locator('[data-act="peek"]').click();
+  }
+
+  // a set last trick: you lead the ace of spades holding the queen and twelve hearts, and Mia
+  // throws the last heart on it, so you shoot the moon and the others get 26 each
+  await putCards(frame(), 'hearts', m => {
+    const s = m.newGame({ level: 1 });
+    s.phase = 'play';
+    s.passDir = 3;
+    s.hands = [[0], [13], [27], [28]];   // A♠; A♥; 2♦; 3♦
+    s.won = [9, 1, 1, 1];
+    s.taken = [[11, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25], [], [], []];
+    s.points = [25, 0, 0, 0];
+    s.trick = [];
+    s.turn = s.leader = 0;
+    s.broken = true;
+    return s;
+  });
+  await app.locator('#hand [data-card="0"]').click();
+  await app.locator('#hand [data-card="0"]').click();
+  const box = app.locator('#resultBox');
+  await box.locator('[data-next]').waitFor({ timeout: 15000 });
+  const text = await box.textContent();
+  if (!text.includes('You shot the moon!')) throw new Error(`no moon: ${text}`);
+  const moon = await game();
+  if (moon.history.at(-1).points.join() !== '0,26,26,26') throw new Error(`moon scored ${moon.history.at(-1).points}`);
+
+  // the score sheet lists the hand
+  await box.locator('[data-next]').click();
+  await app.locator('#scoreBtn').click();
+  await app.locator('#scoresBox tbody tr').first().waitFor();
+  if (!(await app.locator('#scoresBox').textContent()).includes('Moon')) throw new Error('the score sheet has no moon');
+  await app.locator('#scoresBox [data-close]').click();
+  await page.screenshot({ path: shots + 'cards-hearts-table.png' });
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+});
+
+// Puts a game in the page's saved state and reloads, with fast bots. (A click in the
+// app's frame right after a screenshot can go missing, so these checks take their
+// screenshots just before a reload or at the end.)
+async function putCards(frame, id, build) {
+  await frame.evaluate(async ({ id, build }) => {
+    const m = await import(`/cards/${id}.js`);
+    const s = new Function('m', `return (${build})(m)`)(m);
+    localStorage.setItem(`frunk.cards.game.${id}`, JSON.stringify(s));
+    localStorage.setItem('frunk.cards.setup', JSON.stringify({ game: id, level: 1 }));
+    localStorage.setItem('frunk.cards.prefs', JSON.stringify({ fast: true, sound: false }));
+    location.reload();
+  }, { id, build: build.toString() });
+}
+
+await check('card table bids spades, then scores a set last trick with a bag', async () => {
+  await openFromHub(/^Card Table$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/cards/'));
+  const game = () => frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.cards.game.spades')));
+  // Leo and Sam have bid; the player is next, with Mia, the dealer, last
+  await putCards(frame(), 'spades', m => {
+    const s = m.newGame({ level: 1 });
+    s.dealer = 1;
+    s.turn = s.leader = 2;
+    m.apply(s, 2, { type: 'bid', bid: 4 });
+    m.apply(s, 3, { type: 'bid', bid: 0 });
+    return s;
+  });
+  await app.locator('[data-act="bid"]').first().waitFor();
+  if (await app.locator('[data-act="bid"]').count() !== 14) throw new Error('expected Nil and 1 to 13');
+  if (!(await app.locator('#say').textContent()).includes('Leo bid 4')) throw new Error("the partner's bid isn't shown");
+  await app.locator('[data-act="bid"][data-value="3"]').click();
+  await app.locator('#pos-left .bubble').filter({ hasText: /Bid|Nil/ }).waitFor();
+  for (let i = 0; i < 100; i++) {
+    const s = await game();
+    if (s.phase === 'play') break;
+    await page.waitForTimeout(50);
+  }
+  const bid = await game();
+  if (bid.bids[0] !== 3 || bid.phase !== 'play') throw new Error(`bids ${bid.bids} in ${bid.phase}`);
+  await page.screenshot({ path: shots + 'cards-spades-table.png' });
+
+  // the last trick: us bid 7 with 7 taken so far and the ace of spades to lead; them bid 5 and took 5
+  await putCards(frame(), 'spades', m => {
+    const s = m.newGame({ level: 1 });
+    s.phase = 'play';
+    s.dealer = 3;
+    s.bids = [3, 2, 4, 3];
+    s.won = [3, 2, 4, 3];
+    s.hands = [[0], [14], [15], [16]];
+    s.trick = [];
+    s.turn = s.leader = 0;
+    s.broken = true;
+    s.scores = [120, 80];
+    s.bags = [2, 0];
+    return s;
+  });
+  await app.locator('#hand [data-card="0"]').click();
+  await app.locator('[data-act="play"]').click();
+  const box = app.locator('#resultBox');
+  await box.locator('[data-next]').waitFor({ timeout: 15000 });
+  const text = await box.textContent();
+  for (const word of ['Us +71', 'Them +50', 'Bid 7, took 8', '1 bag']) if (!text.includes(word)) throw new Error(`result has no "${word}": ${text}`);
+  const done = await game();
+  if (done.scores.join() !== '191,130' || done.bags.join() !== '3,0') throw new Error(`scores ${done.scores}, bags ${done.bags}`);
+  await page.screenshot({ path: shots + 'cards-spades-result.png' });
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+});
+
+await check('card table orders up euchre trump, then scores a march', async () => {
+  await openFromHub(/^Card Table$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/cards/'));
+  const game = () => frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.cards.game.euchre')));
+  // Sam deals, so the player speaks first in round one
+  await putCards(frame(), 'euchre', m => {
+    const s = m.newGame({ level: 1 });
+    s.dealer = 3;
+    s.turn = 0;
+    return s;
+  });
+  await app.locator('[data-act="order"]').waitFor();
+  if (!(await app.locator('[data-act="order"]').textContent()).includes('Order up')) throw new Error('no Order up');
+  const up = (await game()).up;
+  if (!(await app.locator('#trick .kitty .card').last().getAttribute('class')).includes(`c${up}`)) throw new Error('the up card is not shown');
+  await clickTo(app.locator('[data-act="order"]'), app.locator('#info').filter({ hasText: 'Trump' }));
+  for (let i = 0; i < 100; i++) {
+    if ((await game()).phase === 'play') break;
+    await page.waitForTimeout(50);
+  }
+  const ordered = await game();
+  if (ordered.trump !== Math.floor(up / 13) || ordered.maker !== 0) throw new Error(`trump ${ordered.trump}, maker ${ordered.maker}`);
+  if (ordered.hands[3].length !== 5 || ordered.discarded === null) throw new Error('the dealer did not pick up and discard');
+  await page.screenshot({ path: shots + 'cards-euchre-table.png' });
+
+  // the last trick: the player made hearts trump, has taken all four and leads the right bower
+  await putCards(frame(), 'euchre', m => {
+    const s = m.newGame({ level: 1 });
+    s.phase = 'play';
+    s.dealer = 3;
+    s.trump = 1;
+    s.maker = 0;
+    s.alone = false;
+    s.sitOut = null;
+    s.round = 1;
+    s.won = [3, 0, 1, 0];
+    s.hands = [[23], [8], [9], [21]];   // J♥; 9♠, 10♠; 9♥
+    s.trick = [];
+    s.turn = s.leader = 0;
+    s.scores = [6, 4];
+    return s;
+  });
+  await app.locator('#hand [data-card="23"]').click();
+  await app.locator('#hand [data-card="23"]').click();
+  const box = app.locator('#resultBox');
+  await box.locator('[data-next]').waitFor({ timeout: 15000 });
+  const text = await box.textContent();
+  if (!text.includes('March') || !text.includes('Us +2')) throw new Error(`no march: ${text}`);
+  if ((await game()).scores.join() !== '8,4') throw new Error(`scores ${(await game()).scores}`);
+  await page.screenshot({ path: shots + 'cards-euchre-result.png' });
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+});
+
+await check('card table deals cribbage, takes the crib and counts a 29 hand', async () => {
+  await openFromHub(/^Card Table$/);
+  const app = appFrame();
+  const frame = () => page.frames().find(f => f.url().includes('/cards/'));
+  const game = () => frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.cards.game.cribbage')));
+  // Leo deals; the player holds three 5s, the jack of spades, the 2 and 3 of clubs, and the cut will be the 5 of spades
+  await putCards(frame(), 'cribbage', m => {
+    const s = m.newGame({ level: 1 });
+    s.dealer = 1;
+    s.hands = [[17, 30, 43, 10, 40, 41], [25, 24, 34, 33, 45, 44]];
+    const used = new Set([...s.hands[0], ...s.hands[1], 4]);
+    s.stock = [...Array(52).keys()].filter(c => !used.has(c));
+    s.stock.push(4);
+    return s;
+  });
+  await app.locator('#hand [data-card="40"]').click();
+  await app.locator('#hand [data-card="41"]').click();
+  if (!(await app.locator('[data-act="give"]').textContent()).includes("Leo's crib")) throw new Error("the crib isn't Leo's");
+  await clickTo(app.locator('[data-act="give"]'), app.locator('#trick .stack .card.c4'));
+  const cut = await game();
+  if (cut.cut !== 4 || cut.phase !== 'peg' || cut.crib.length !== 4) throw new Error(`cut ${cut.cut}, ${cut.phase}, crib ${cut.crib.length}`);
+  if (!(await app.locator('#trick .stack .card.c4').count())) throw new Error('the cut card is not shown');
+
+  // peg the hand out: Go when nothing fits, else the first card that does
+  const started = Date.now();
+  for (;;) {
+    if (Date.now() - started > 60000) throw new Error('pegging took too long');
+    if (await app.locator('#result:not([hidden])').count()) break;
+    if (await frame().evaluate(() => document.body.classList.contains('my-turn'))) {
+      if (await app.locator('[data-act="go"]').count()) { await app.locator('[data-act="go"]').click(); continue; }
+      const card = app.locator('#hand [data-card]:not(.dim)').first();
+      await card.click();
+      await card.click();
+      continue;
+    }
+    await page.waitForTimeout(40);
+  }
+  const box = app.locator('#resultBox');
+  await box.locator('[data-next]').waitFor();
+  const done = await game();
+  const hand = done.result.parts.find(p => p.col === 0 && p.what === 'Hand');
+  if (!hand || hand.total !== 29) throw new Error(`the player's hand counted ${hand?.total}`);
+  const text = await box.textContent();
+  for (const word of ['Fifteen', 'Pair', 'Nobs', '+29']) if (!text.includes(word)) throw new Error(`result has no "${word}"`);
+  if (!done.history[0].note.includes('29')) throw new Error(`history note: ${done.history[0].note}`);
+  if (done.scores[0] < 29) throw new Error(`score ${done.scores[0]}`);
+  await page.screenshot({ path: shots + 'cards-cribbage-result.png' });
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+});
+
+await check('card table plays offline after one visit', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 } });
+  try {
+    const p = await context.newPage();
+    await p.goto(`${appsBase}/cards/`);
+    const files = ['', 'app.js', 'tricks.js', 'hearts.js', 'hearts-bot.js', 'spades.js', 'spades-bot.js', 'euchre.js', 'euchre-bot.js', 'cribbage.js', 'cribbage-bot.js'];
+    const urls = [...files.map(f => `/cards/${f}`), '/_shared/cards.js', '/sw-register.js'];
+    for (let tries = 0; ; tries++) {
+      const missing = await p.evaluate(async urls => {
+        const hits = await Promise.all(urls.map(url => caches.match(url)));
+        return urls.filter((_, i) => !hits[i]);
+      }, urls);
+      if (!missing.length) break;
+      if (tries === 120) throw new Error(`not cached: ${missing}`);
+      await p.waitForTimeout(250);
+    }
+    await context.setOffline(true);
+    await p.reload();
+    await p.locator('[data-game="cribbage"]').click();
+    await p.locator('#startBtn').click();
+    await p.locator('#hand [data-card]').first().waitFor();
+  } finally {
+    await context.close();
+  }
+});
+
 await check('no console or page errors', async () => {
   // headless Chrome may log a GPU stall warning for readPixels; ignore those
   const real = errors.filter(e => !/GPU stall|swiftshader/i.test(e));

@@ -1224,6 +1224,33 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   stops them, and only so much meat can be carried back. Other screens use the
   shared start-screen controller in `apps/_shared/gamepage.js`. Not yet tried
   in the car.
+- `apps/solitaire`: Solitaire, written for this site: Klondike (draw 1 or
+  draw 3), Spider (1, 2 or 4 suits), FreeCell, Pyramid and TriPeaks. A tap
+  sends a card to its best place (a foundation first), or a card or a run can
+  be dragged; undo has no limit, Hint marks a useful move, and Finish plays out
+  a game that is down to its last easy moves. FreeCell deals are numbered with
+  the same generator as the old Windows game, so deal 617 is the same deal
+  there and here. Rule choices: TriPeaks counts king and ace as one apart,
+  Pyramid allows three passes through the stock, FreeCell never takes a card
+  back down from a foundation, and Spider deals a row only when no column is
+  empty. Each game is its own module of plain rules with no page code
+  (`klondike.js`, `spider.js`, `freecell.js`, `pyramid.js`, `tripeaks.js`),
+  `layout.js` works out where every card sits, and the game, its undo list and
+  the per-game statistics are saved in localStorage after every move.
+  `npm run test:solitaire` checks the rules, the Windows deals, undo and
+  resume, plays 300 games per mode by the hint, and checks that every game fits
+  the screen at car, large and phone sizes. Not yet tried in the car.
+- `apps/cards`: Card Table, written for this site: Hearts, Spades (partners,
+  Nil and bags), Euchre (bowers, going alone) and Cribbage (you against one
+  bot, with a peg board) against Easy, Normal or Hard bots. The bots only use
+  what their seat could know (their own hand, cards played, passes and voids
+  shown); Hard samples the unseen hands. Each game has a rules module and a bot
+  module with no page code, and every hand is saved after every play, so the
+  app reopens mid-trick. `npm run test:cards` checks the rules and scoring
+  (including the 29 cribbage hand), plays thousands of bot hands per game, and
+  compares the levels: Hard beats Normal and Normal beats Easy in all four
+  games. The slowest Hard decision measured 28 ms with Chrome's CPU slowed
+  4.5 times. Not yet tried in the car.
 - `apps/pokeguess`: Daily Pokémon Guess. Squirdle by Fireblend (Apache
   License 2.0, github.com/Fireblend/squirdle), reworked for the car: guess
   a secret Pokémon in up to 8 tries from hints on its generation, types,
@@ -1281,6 +1308,11 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   Sounds plays, while Campfire shows, and on the phone page while it sends
   games. The browser drops the lock when the page is hidden, so it's taken
   again when the page shows.
+- `apps/_shared/cards.js`: the playing cards of Solitaire and Card Table. The
+  faces are drawn as SVG in the code (two or four suit colors, three backs) and
+  installed as CSS background images, so `<i class="card c25">` shows a card at
+  any size. Also a seeded shuffle, card names, a soft card sound, and a helper
+  that slides cards from where they were.
 - `apps/_shared/gamepage.js`: shared by the engine ports. Downloads that resume
   with a byte range after a drop or stall, a plain reason when one fails, a
   second tap on Quit for games that keep only what the player saved, and a

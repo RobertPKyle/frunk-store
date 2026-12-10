@@ -11,7 +11,7 @@
 // Names as the hub shows them (hub/catalog.json), plus groups that aren't one app
 export const NAMES = {
   adventure: 'Adventure Games', arcade: 'Arcade', ascii: 'ASCII Quests', audiobooks: 'Audiobooks', beach: 'Beach Conditions',
-  billiards: 'Billiards', blake: 'Blake Stone', blocks: 'Block Builder', brain: 'Brain Test', breakout: 'Brick Breaker',
+  billiards: 'Billiards', blake: 'Blake Stone', blocks: 'Block Builder', brain: 'Brain Test', breakout: 'Brick Breaker', cards: 'Card Table',
   chess: 'Chess Puzzle', city: 'City Builder', cnc: 'Command & Conquer', cosmo: 'Cosmo\'s Cosmic Adventure', craft4k: 'Craft 4K',
   critter: 'Critical Mass', deathrally: 'Death Rally', doom: 'Freedoom', duke2: 'Duke Nukem II', duke3d: 'Duke Nukem 3D',
   elderscrolls: 'The Elder Scrolls', fheroes2: 'fheroes2', fireplace: 'Campfire', fractal: 'Fractal Explorer', heretic: 'Blasphemer',
@@ -20,7 +20,7 @@ export const NAMES = {
   pitstop: 'Pit Stop', planes: 'Planes Overhead', pokeguess: 'Daily Pokémon Guess', pop: 'Prince of Persia', postcard: 'Road Trip Postcard',
   probe: 'Car Benchmark', puzzles: 'Logic Puzzles', quake: 'LibreQuake', retro: 'Retro Console', rocks: 'Rocks\'n\'Diamonds',
   roguerogue: 'Rogue Rogue', rott: 'Rise of the Triad', satellites: 'Satellite Tracker', send: 'Send from phone', skyevents: 'Sky Events',
-  sleep: 'Sleep Sounds', sopwith: 'Sopwith', speedtest: 'Speed Test', stars: 'Star Map', stockfish: 'Chess vs Stockfish',
+  sleep: 'Sleep Sounds', solitaire: 'Solitaire', sopwith: 'Sopwith', speedtest: 'Speed Test', stars: 'Star Map', stockfish: 'Chess vs Stockfish',
   supertux: 'SuperTux', terrarium: 'Terrarium', text: 'Text Adventures', tic80: 'Tiny Games', under: 'What\'s Under Me',
   wagon: 'Wagon Trail 1848', weather: 'Weather', wolf3d: 'Wolfenstein 3D',
   shared: 'Shared by several apps', other: 'Other',
@@ -56,6 +56,8 @@ const LOCAL = [
   [/^frunk\.chess\./, () => ['chess', 'save']],
   [/^frunk\.mahjong\./, () => ['mahjong', 'save']],
   [/^frunk\.stockfish\./, () => ['stockfish', 'save']],
+  [/^frunk\.solitaire\./, () => ['solitaire', 'save']],
+  [/^frunk\.cards\./, () => ['cards', 'save']],
   [/^campfire\./, () => ['fireplace', 'save']],
   [/^sats\./, () => ['satellites', 'save']],
   [/^tesla\.terrarium/, () => ['terrarium', 'save']],

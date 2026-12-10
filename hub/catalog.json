@@ -5,7 +5,7 @@
     { "id": "shooters", "apps": ["doom", "wolf3d", "duke3d", "quake", "heretic", "rott", "blake", "openarena"] },
     { "id": "platformers", "apps": ["keen1", "keen4", "cosmo", "duke2", "hocus", "supertux", "roguerogue"] },
     { "id": "arcade", "apps": ["breakout", "critter", "sopwith", "neverball", "neverputt", "billiards", "webq3-memecoin", "webq3-surge"] },
-    { "id": "puzzles", "apps": ["puzzles", "chess", "stockfish", "mahjong", "pokeguess", "rocks"] },
+    { "id": "puzzles", "apps": ["puzzles", "solitaire", "cards", "chess", "stockfish", "mahjong", "pokeguess", "rocks"] },
     { "id": "strategy", "apps": ["openttd", "city", "fheroes2", "blocks", "craft4k", "hoodfellas"] },
     { "id": "adventure", "apps": ["adventure", "text", "ascii", "wagon"] },
     { "id": "camp", "apps": ["sleep", "fireplace", "terrarium", "audiobooks", "fatmusic", "stars", "skyevents", "satellites", "weather", "fractal"] },
@@ -688,6 +688,35 @@
         "zh-Hant",
         "zh-Hans"
       ],
+      "input": "touch",
+      "tags": [
+        "Game",
+        "Offline"
+      ]
+    },
+    {
+      "id": "solitaire",
+      "name": "Solitaire",
+      "tier": "full",
+      "tagline": "Klondike, Spider, FreeCell, Pyramid and TriPeaks. Tap a card to send it home or drag it, with hints, unlimited undo and stats for every game.",
+      "path": "/solitaire/",
+      "icon": "/solitaire/icon.svg",
+      "added": "2026-12-09",
+      "input": "touch",
+      "tags": [
+        "Game",
+        "Puzzle",
+        "Offline"
+      ]
+    },
+    {
+      "id": "cards",
+      "name": "Card Table",
+      "tier": "full",
+      "tagline": "Hearts, Spades, Euchre and Cribbage against bots at three levels, with hints, a score sheet, and every hand saved so you pick up where you left off.",
+      "path": "/cards/",
+      "icon": "/cards/icon.svg",
+      "added": "2026-12-09",
       "input": "touch",
       "tags": [
         "Game",
