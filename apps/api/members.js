@@ -1,4 +1,5 @@
-// Memberships: monthly through Stripe, or by holding $FRUNK. The plans are in
+// Memberships: monthly through Stripe, by holding $FRUNK, or with a gift code
+// from the site's owner (tools/gift-code.mjs). The plans are in
 // apps/_shared/plans.js, and who is a member is worked out in _members.js.
 //
 // A car has no wallet and a poor keyboard, so its locked screen shows a QR
@@ -17,7 +18,7 @@
 //   POST ?op=finish   { session, lid? }    -> { pass, tier } back from that page
 //   POST ?op=nonce    { address }          -> { message } to sign
 //   POST ?op=wallet   { message, signature, lid? } -> { pass, tier }
-//   POST ?op=code     { code, lid? }       -> { pass, tier } a paying member on another phone
+//   POST ?op=code     { code, lid? }       -> { pass, tier } a member code from another phone, or a gift code
 //   POST ?op=me       { pass }             -> { ok, tier, kind, … } for the phone's page
 //   POST ?op=approve  { pass, lid }        -> { ok } opens another screen
 //   POST ?op=portal   { pass, upgrade? }   -> { url } Stripe's page to cancel, change card or go Full
@@ -30,7 +31,7 @@ import { fail, json, limited, redis } from './_lib.js';
 import { managed, stripe, stripeReady } from './_stripe.js';
 import { DEV, isAddress, price, signInMessage, signedBy } from './_solana.js';
 import {
-  activate, approve, drop, dropScreens, holderOf, isLink, issue, lookupKey, memberByCode, newCode, openLink, pollLink, screens, seeLink, shortLink, standing,
+  activate, approve, drop, dropScreens, holderOf, isLink, issue, kindOf, lookupKey, makeGift, memberByCode, newCode, openLink, pollLink, revokeGift, screens, seeLink, shortLink, standing,
 } from './_members.js';
 import { HOLD, PLANS } from '../_shared/plans.js';
 
@@ -70,7 +71,7 @@ async function check({ pass }, extra = {}) {
   if (!who) return json({ ok: false, error: 'This screen was signed out.' });
   const now = await standing(who.mid);
   if (!now.tier) return json({ ok: false, error: lapsed(who.mid, now) });
-  return json({ ok: true, tier: now.tier, kind: who.mid.startsWith('w:') ? 'wallet' : 'card', ...extra });
+  return json({ ok: true, tier: now.tier, kind: kindOf(who.mid), ...extra });
 }
 
 // ---------- paying ----------
@@ -187,6 +188,7 @@ async function me({ pass }) {
   if (who.mid.startsWith('w:')) {
     return json({ ok: !!now.tier, tier: now.tier, kind: 'wallet', address: who.mid.slice(2), tokens: now.tokens, need: now.need, screens: open });
   }
+  if (who.mid.startsWith('g:')) return json({ ok: !!now.tier, tier: now.tier, kind: 'gift', until: now.until, forever: now.forever, screens: open });
   return json({ ok: !!now.tier, tier: now.tier, kind: 'card', status: now.status, until: now.until, ends: now.ends, code: now.code, screens: open });
 }
 
@@ -237,6 +239,10 @@ async function handle(request) {
       if (body.address) await redis(['SET', `dev:tokens:${body.address}`, body.tokens]);
       if (body.price) await redis(['SET', 'dev:price', body.price]);
       return json({ ok: true });
+    }
+    if (DEV && op === 'dev-gift') {
+      if (body.revoke) return json({ ok: true, gift: await revokeGift(body.revoke) });
+      return json({ ok: true, ...(await makeGift(body)) });
     }
     return fail(400, 'Unknown request.');
   } catch (e) {

@@ -1,6 +1,7 @@
 // The membership page on a phone, opened by the QR code on a car's locked
 // screen (_shared/members.js): pay for a plan, show a wallet that holds
-// $FRUNK, or sign in with a member code. Any of them opens the car's screen.
+// $FRUNK, or sign in with a member code or a gift code. Any of them opens the
+// car's screen.
 // After that it's where a member opens more screens and manages the plan.
 //
 //   ?link=<id>     the car screen that was scanned
@@ -171,17 +172,18 @@ async function showMember() {
     throw e;
   }
   if (!me.ok) {
-    if (me.kind === 'card') remember(null);
+    if (me.kind !== 'wallet') remember(null);
     showPlans();
-    say(me.kind === 'card' ? 'Your membership has ended. Join again to open the apps.'
-      : `Your wallet holds ${count(me.tokens)} $FRUNK now. ${PLANS[HOLD.tier].name} needs ${count(me.need)}.`);
+    say(me.kind === 'wallet' ? `Your wallet holds ${count(me.tokens)} $FRUNK now. ${PLANS[HOLD.tier].name} needs ${count(me.need)}.`
+      : me.kind === 'gift' ? 'Your gift membership has ended. Join to keep the apps open.'
+      : 'Your membership has ended. Join again to open the apps.');
     return;
   }
-  const card = me.kind === 'card';
+  const card = me.kind === 'card', gift = me.kind === 'gift';
   $('plans').hidden = true;
   $('member').hidden = false;
   $('haveName').textContent = PLANS[me.tier].name;
-  $('haveText').textContent = card ? 'Thank you for keeping frunk.store going.' : 'Thank you for holding $FRUNK.';
+  $('haveText').textContent = card ? 'Thank you for keeping frunk.store going.' : gift ? 'A gift from frunk.store. Enjoy the apps.' : 'Thank you for holding $FRUNK.';
   $('openScreen').hidden = !link;
   $('openScreen').textContent = from ? 'Open this screen' : 'Open the car\'s screen';
   // Someone on one device goes back to the app. Its frame has storage of its
@@ -193,6 +195,9 @@ async function showMember() {
   const facts = card ? [
     ['Plan', `${PLANS[me.tier].name}, $${PLANS[me.tier].usd} a month`],
     me.status === 'past_due' ? ['Payment', 'The last one failed. Change your card to keep your plan.'] : [me.ends ? 'Ends on' : 'Renews on', date(me.until)],
+  ] : gift ? [
+    ['Plan', `${PLANS[me.tier].name}, a gift`],
+    me.forever ? ['Ends', 'Never'] : ['Ends on', date(me.until)],
   ] : [['Wallet', short(me.address)], ['Holds', me.tokens === undefined ? 'Can\'t check right now' : `${count(me.tokens)} $FRUNK`], ['Keep at least', `${count(me.need)} $FRUNK`]];
   facts.push(['Screens open', `${me.screens} of 5`]);
   $('facts').replaceChildren(...facts.flatMap(([k, v]) => [

@@ -1,9 +1,10 @@
 // Who is a member, shared by the membership API (members.js) and Stripe's
 // webhook (stripe.js).
 //
-// A member is one of two things, named by an id:
+// A member is one of three things, named by an id:
 //   s:<subscription id>   pays monthly through Stripe
 //   w:<wallet address>    holds enough $FRUNK
+//   g:<gift id>           has a gift code from the site's owner
 // Neither has an account here. Each phone or car screen that belongs to one
 // has a pass, a random string kept in its localStorage; only its hash is
 // stored. Stripe and the Solana chain stay the judges of who may come in:
@@ -15,6 +16,7 @@
 //   mem:sub:<id>            a subscription as last seen
 //   mem:w:<address>         { need, ok }            a holder's tokens to keep, and when last seen
 //   mem:c:<code hash>       mid                     a paying member's code
+//   mem:gifts               gift id -> gift         every gift code (kept until taken back)
 //   mem:l:<lid>             hash of the car's secret; :seen, :used and :pass beside it
 
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
@@ -97,11 +99,19 @@ export function newCode() {
   return s.replace(/(.{4})(?=.)/g, '$1-');
 }
 
-// The member a typed code belongs to, or null
-export async function memberByCode(typed) {
+// A typed code as it's written, XXXX-XXXX-XXXX, or null when it can't be one
+function normalCode(typed) {
   const s = typeof typed === 'string' ? typed.toUpperCase().replace(/[^0-9A-Z]/g, '') : '';
   if (s.length !== 12 || [...s].some(c => !ALPHABET.includes(c))) return null;
-  const code = s.replace(/(.{4})(?=.)/g, '$1-');
+  return s.replace(/(.{4})(?=.)/g, '$1-');
+}
+
+// The member a typed code belongs to, or null. Gift codes go in the same box.
+export async function memberByCode(typed) {
+  const code = normalCode(typed);
+  if (!code) return null;
+  const given = await redeemGift(code);
+  if (given) return given;
   const [mid] = await redis(['GET', `mem:c:${hash(code)}`]);
   if (mid) return mid;
   // lost here, perhaps, but Stripe has it
@@ -110,6 +120,80 @@ export async function memberByCode(typed) {
   if (!sub) return null;
   await activate(sub.id);
   return `s:${sub.id}`;
+}
+
+// ---------- gift codes ----------
+// Made by the site's owner with tools/gift-code.mjs, never sold. A gift opens
+// a plan for some days, counted from the first time its code is typed; a
+// master code opens its plan for good. Only a hash of each code is kept, its
+// first 16 characters being the gift's id.
+//   { tier, days, note, made, start, until, forever }   times in ms
+
+const GIFTS = 'mem:gifts';
+const giftId = code => hash(code).slice(0, 16);
+
+async function gift(id) {
+  const [kept] = await redis(['HGET', GIFTS, id]);
+  return kept ? JSON.parse(kept) : null;
+}
+
+// A new gift, with its code: the one time the code is seen
+export async function makeGift({ tier = 'full', days = 30, note = '', forever = false } = {}) {
+  if (!Object.hasOwn(PLANS, tier)) throw new Error(`there's no plan called ${tier}`);
+  if (!forever && !(days > 0)) throw new Error('a gift needs some days');
+  const code = newCode();
+  const rec = { tier, days: forever ? null : +days, note: String(note).slice(0, 80), made: Date.now(), start: null, until: null, forever: !!forever };
+  await redis(['HSET', GIFTS, giftId(code), JSON.stringify(rec)]);
+  return { code, id: giftId(code), ...rec };
+}
+
+// The member a gift code makes, or null for no gift. Its days start now
+// unless they already have; a code typed again later doesn't restart them.
+async function redeemGift(code) {
+  const id = giftId(code);
+  const rec = await gift(id);
+  if (!rec) return null;
+  if (!rec.forever && !rec.start) {
+    const now = Date.now();
+    await redis(['HSET', GIFTS, id, JSON.stringify({ ...rec, start: now, until: now + rec.days * DAY * 1000 })]);
+  }
+  return `g:${id}`;
+}
+
+// A gift's standing: tier is null once it has run out or been taken back
+async function giftStanding(id) {
+  const rec = await gift(id);
+  const on = !!rec && (rec.forever || Date.now() < rec.until);
+  return { tier: on ? rec.tier : null, until: rec?.until ?? null, forever: !!rec?.forever };
+}
+
+export async function listGifts() {
+  const [flat] = await redis(['HGETALL', GIFTS]);
+  const all = [];
+  for (let i = 0; i < flat.length; i += 2) all.push({ id: flat[i], ...JSON.parse(flat[i + 1]) });
+  return all.sort((a, b) => a.made - b.made);
+}
+
+// Takes a gift back, found by its code or the start of its id, and signs out
+// every phone and screen it opened. The gift, or null when there's none.
+export async function revokeGift(which) {
+  const code = normalCode(which);
+  let id = code && await gift(giftId(code)) ? giftId(code) : null;
+  if (!id) {
+    const start = String(which ?? '').toLowerCase();
+    const fits = start.length >= 4 ? (await listGifts()).filter(g => g.id.startsWith(start)) : [];
+    if (fits.length > 1) throw new Error(`${which} is the start of ${fits.length} gifts' ids: give more of it`);
+    id = fits[0]?.id;
+  }
+  const rec = id && await gift(id);
+  if (!rec) return null;
+  await redis(['HDEL', GIFTS, id]);
+  for (const kind of ['phone', 'screen']) {
+    const [flat] = await redis(['HGETALL', `mem:${kind}:g:${id}`]);
+    for (const h of flat.filter((_, i) => i % 2 === 0)) await redis(['DEL', `mem:p:${h}`]);
+    await redis(['DEL', `mem:${kind}:g:${id}`]);
+  }
+  return { id, ...rec };
 }
 
 // ---------- holders ----------
@@ -150,7 +234,13 @@ export async function holder(address) {
 const PASS = /^[A-Za-z0-9_-]{32}$/;
 
 // A member's standing by id: { tier: null } when it's no longer one
-export const standing = mid => mid.startsWith('w:') ? holder(mid.slice(2)) : subscription(mid.slice(2));
+export function standing(mid) {
+  if (mid.startsWith('w:')) return holder(mid.slice(2));
+  if (mid.startsWith('g:')) return giftStanding(mid.slice(2));
+  return subscription(mid.slice(2));
+}
+
+export const kindOf = mid => ({ w: 'wallet', g: 'gift' })[mid[0]] ?? 'card';
 
 export async function issue(mid, kind) {
   const pass = randomBytes(24).toString('base64url');

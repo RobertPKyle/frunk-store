@@ -37,6 +37,7 @@
     "build:og": "node tools/build-og.mjs",
     "dev": "node tools/dev.mjs",
     "stripe:setup": "node tools/stripe-setup.mjs",
+    "gift": "node tools/gift-code.mjs",
     "test:e2e": "node tools/e2e.mjs",
     "build:towns": "node tools/build-towns.mjs",
     "test:members": "node tools/test-members.mjs",

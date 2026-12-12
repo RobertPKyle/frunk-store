@@ -207,5 +207,45 @@ await check('a webhook needs Stripe\'s signature, and a recent one', async () =>
   assert.equal((await fetch(`${APPS}/api/stripe`, { method: 'POST', body: raw })).status, 400);
 });
 
+await check('a gift code opens its plan from the first time it\'s typed, for its days', async () => {
+  const g = await call('dev-gift', { tier: 'full', days: 30, note: 'test' });
+  const c = await car();
+  const phone = await call('code', { code: g.code.toLowerCase().replaceAll('-', ' '), lid: c.lid });
+  assert.equal(phone.tier, 'full');
+  assert.equal((await call('poll', c)).kind, 'gift');
+  const me = await call('me', { pass: phone.pass });
+  assert.equal(me.kind, 'gift');
+  assert.equal(me.code, undefined, 'a gift code isn\'t shown back');
+  const days = (me.until - Date.now()) / 86400e3;
+  assert.ok(days > 29.99 && days <= 30, `ends in ${days} days`);
+  const other = await call('code', { code: g.code });
+  assert.equal((await call('me', { pass: other.pass })).until, me.until, 'a second phone doesn\'t restart the days');
+});
+
+await check('a gift ends by itself, and a master code doesn\'t', async () => {
+  const brief = await call('dev-gift', { tier: 'basic', days: 1 / 86400 });   // one second
+  const { pass } = await call('code', { code: brief.code });
+  assert.equal((await call('check', { pass })).tier, 'basic');
+  await new Promise(r => setTimeout(r, 1200));
+  assert.equal((await call('check', { pass })).ok, false);
+  assert.equal((await call('me', { pass })).ok, false);
+  assert.equal((await call('code', { code: brief.code })).status, 403);
+  const master = await call('dev-gift', { forever: true, note: 'master' });
+  const me = await call('me', { pass: (await call('code', { code: master.code })).pass });
+  assert.equal(me.tier, 'full');
+  assert.equal(me.forever, true);
+});
+
+await check('taking a gift back signs out its phones and screens', async () => {
+  const g = await call('dev-gift', {});
+  const c = await car();
+  const phone = await call('code', { code: g.code, lid: c.lid });
+  const screen = (await call('poll', c)).pass;
+  assert.equal((await call('dev-gift', { revoke: g.id.slice(0, 8) })).gift.id, g.id);
+  assert.equal((await call('check', { pass: screen })).ok, false);
+  assert.equal((await call('me', { pass: phone.pass })).status, 401);
+  assert.equal((await call('code', { code: g.code })).status, 404);
+});
+
 console.log(failed ? `\n${failed} failed` : '\nall membership checks passed');
 process.exit(failed ? 1 : 0);

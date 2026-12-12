@@ -59,10 +59,10 @@ function show() {
   other.onclick = join;
   main.replaceChildren(el('div', { className: 'have' },
     el('h1', {}, 'This screen has ', el('b', { textContent: PLANS[m.tier].name })),
-    el('p', { textContent: m.kind === 'wallet' ? 'Open while your wallet keeps its $FRUNK. Thank you for holding.' : 'Thank you for keeping frunk.store going.' }),
+    el('p', { textContent: m.kind === 'wallet' ? 'Open while your wallet keeps its $FRUNK. Thank you for holding.' : m.kind === 'gift' ? 'A gift from frunk.store. Enjoy the apps.' : 'Thank you for keeping frunk.store going.' }),
     el('ul', { className: 'opened' }, ...apps.map(name => el('li', { textContent: name }))),
     el('div', { className: 'row' }, other, leave),
-    el('p', { className: 'fine', textContent: 'To change or cancel your plan, show a code and scan it with the phone you joined on.' })));
+    el('p', { className: 'fine', hidden: m.kind === 'gift', textContent: 'To change or cancel your plan, show a code and scan it with the phone you joined on.' })));
 }
 
 show();
