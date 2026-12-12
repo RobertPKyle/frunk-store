@@ -172,12 +172,6 @@ first that everything the app ships may be charged for.
   the price. $100 of tokens (10% less is let in, as prices move) is needed to
   come in; after that the number of tokens counts, so a falling price locks
   nobody out.
-- **Gift codes** are free plans from the owner, typed in the member code
-  box. `npm run gift` makes one (Full for 30 days from its first use;
-  `--days`, `--tier`, `--note`), `--master` one that never ends, `--list`
-  shows them all and `--revoke <code or id>` takes one back and signs its
-  screens out. It writes to the production store, with settings it pulls
-  from Vercel. Only a hash of each code is kept, so a code is shown once.
 - It locks the pages, not the files: the engines and games stay public static
   files, as most of their licenses ask for the source anyway.
 
