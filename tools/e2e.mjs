@@ -58,6 +58,8 @@ page.on('console', m => {
   if (m.location().url.includes('/api/places') && m.text().includes('status of 503')) return;
   // The Audiobooks check cuts the connection to a chapter on purpose
   if (m.location().url.includes('archive.org/download/') && m.text().includes('ERR_FAILED')) return;
+  // The Flock Camera Map check cuts off its function on purpose
+  if (m.location().url.includes('/api/cameras') && m.text().includes('ERR_FAILED')) return;
   // My Data's restore check drops the car's first download of a piece on purpose
   if (m.location().url.includes('/api/transfer?op=take') && m.text().includes('ERR_FAILED')) return;
   errors.push(`console: ${m.text()}`);
@@ -814,6 +816,76 @@ await check('planes overhead shows planes, details and only routes that fit', as
     await page.unroute('**/api/planes?*', planes);
     await page.unroute('https://api.adsbdb.com/v0/callsign/*', callsign);
     await page.unroute('https://api.adsbdb.com/v0/aircraft/*', aircraft);
+  }
+});
+
+await check('flock camera map shows cameras, details and its saved copy', async () => {
+  // The function itself: it rejects squares off its grid, and answers on it
+  if ((await fetch(appsBase + '/api/cameras?cell=33_-118')).status !== 400) throw new Error('off-grid square not rejected');
+  const live = await fetch(appsBase + '/api/cameras?cell=32_-118');
+  if (live.status === 200) {
+    const { at, brands, cams } = await live.json();
+    if (!at || !brands.includes('Flock Safety') || cams.length < 1000) throw new Error(`only ${cams?.length} cameras around San Diego`);
+    if (cams[0].length !== 7) throw new Error(`expected 7 fields per camera, got ${cams[0].length}`);
+    console.log(`     ${cams.length} cameras around San Diego, live`);
+  } else if (live.status !== 503) throw new Error(`function answered ${live.status}`);
+
+  const home = { lat: 34.05, lon: -118.24, name: 'Los Angeles' };
+  const cameras = route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify(new URL(route.request().url()).searchParams.get('cell') === '34_-120' ? {
+      at: '2026-12-01T00:00:00Z', brands: ['Flock Safety', 'Genetec'], operators: ['Test Police Department'], mounts: ['pole'],
+      // one on the car, so a tap at the map's center finds it, one 0.7 miles north, one far off
+      cams: [[home.lat, home.lon, [0, 180], 0, 0, 0, 202611], [home.lat + 0.01, home.lon, [270], 1, -1, -1, 202604], [35.9, -119.9, [], -1, -1, -1, 0]],
+    } : { at: '2026-12-01T00:00:00Z', brands: [], operators: [], mounts: [], cams: [] }),
+  });
+  const down = route => route.abort();
+  const frame = () => page.frames().find(f => f.url().includes('/flock/'));
+  await page.route('**/api/cameras?*', cameras);
+  try {
+    await openFromHub(/Flock Camera Map/);
+    await appFrame().locator('.fp-picker, #map canvas').first().waitFor();
+    const before = await frame().evaluate(place => {
+      const was = localStorage.getItem('frunk.place');
+      localStorage.setItem('frunk.place', JSON.stringify(place));
+      for (const key of ['flock.zoom', 'flock.maker']) localStorage.removeItem(key);
+      return was;
+    }, home);
+    await openFromHub(/Flock Camera Map/);
+    const count = appFrame().locator('#count');
+    await count.filter({ hasText: /^2$/ }).waitFor();
+    const rows = appFrame().locator('.row:visible');
+    if (!/Flock Safety[^]*Test Police Department/.test(await rows.first().innerText())) throw new Error(`list starts with ${await rows.first().innerText()}`);
+    if (!/Genetec[^]*Faces west[^]*N/.test(await rows.nth(1).innerText())) throw new Error(`second row is ${await rows.nth(1).innerText()}`);
+
+    // Other makers can be hidden
+    await appFrame().locator('#flockBtn').click();
+    await count.filter({ hasText: /^1$/ }).waitFor();
+    await appFrame().locator('#everyBtn').click();
+    await count.filter({ hasText: /^2$/ }).waitFor();
+
+    // A tap on the camera's dot, once the map has drawn it
+    const map = appFrame().locator('#map'), detail = appFrame().locator('#detail');
+    const { width, height } = await map.boundingBox();
+    for (let i = 0; i < 20 && !(await detail.isVisible()); i++) {
+      await map.click({ position: { x: width / 2, y: height / 2 }, force: true });
+      await page.waitForTimeout(500);
+    }
+    await detail.filter({ hasText: 'North and south' }).filter({ hasText: 'Test Police Department' }).filter({ hasText: 'November 2026' }).waitFor();
+    await appFrame().locator('#backBtn').click();
+
+    // With the function down, the copy saved with the app answers
+    await page.unroute('**/api/cameras?*', cameras);
+    await page.route('**/api/cameras?*', down);
+    await openFromHub(/Flock Camera Map/);
+    await count.filter({ hasText: /^\d{2,}$/ }).waitFor();
+    await page.screenshot({ path: shots + 'flock.png' });
+    await clickTo(appFrame().locator('#allBtn'), count.filter({ hasText: /^1\d\d,\d{3}$/ }));
+    await page.screenshot({ path: shots + 'flock-country.png' });
+    await frame().evaluate(was => { if (was) localStorage.setItem('frunk.place', was); }, before);
+  } finally {
+    await page.unroute('**/api/cameras?*', cameras);
+    await page.unroute('**/api/cameras?*', down);
   }
 });
 

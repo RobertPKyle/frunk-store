@@ -9,7 +9,7 @@
     { "id": "strategy", "apps": ["openttd", "city", "fheroes2", "blocks", "craft4k", "hoodfellas"] },
     { "id": "adventure", "apps": ["adventure", "text", "ascii", "wagon"] },
     { "id": "camp", "apps": ["sleep", "fireplace", "terrarium", "audiobooks", "fatmusic", "stars", "skyevents", "satellites", "weather", "fractal"] },
-    { "id": "road", "apps": ["nearby", "pitstop", "planes", "under", "beach", "postcard", "speedtest", "brain", "probe", "mydata"] }
+    { "id": "road", "apps": ["flock", "nearby", "pitstop", "planes", "under", "beach", "postcard", "speedtest", "brain", "probe", "mydata"] }
   ],
   "partners": [
     {
@@ -264,6 +264,16 @@
         "Road Trip",
         "Tool"
       ]
+    },
+    {
+      "id": "flock",
+      "name": "Flock Camera Map",
+      "tagline": "Find the Flock cameras and other license plate readers around your car, and see which way each one points. US and Canada.",
+      "path": "/flock/",
+      "icon": "/flock/icon.svg",
+      "input": "touch",
+      "tags": ["Road Trip", "Tool"],
+      "added": "2026-12-17"
     },
     {
       "id": "planes",

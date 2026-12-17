@@ -1,5 +1,6 @@
 // Shared location for apps that need one (Star Map, Weather, Satellites,
-// Sky Events, What's Around Me, Pit Stop, Planes Overhead, Beach Conditions).
+// Sky Events, What's Around Me, Pit Stop, Planes Overhead, Beach Conditions,
+// Flock Camera Map).
 // One saved place is used by every app on this origin, so picking it once is
 // enough. The picker offers the car's location, a search for any town or park
 // (Photon by komoot, over OpenStreetMap data), and a list of presets that

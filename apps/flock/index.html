@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Flock Camera Map</title>
+<link rel="stylesheet" href="../planes/maplibre/maplibre-gl.css">
+<style>
+  @font-face { font-family: "Barlow"; src: url(fonts/barlow-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Barlow"; src: url(fonts/barlow-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: "Barlow Condensed"; src: url(fonts/barlow-condensed-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: "Barlow Condensed"; src: url(fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+
+  :root {
+    --ground: #17181b; --panel: #101113; --raised: #212327; --line: rgba(243, 244, 239, .14);
+    --text: #f3f4ef; --muted: #a3a8ae;
+    --flock: #ff5347; --other: #ffc24d; --plate: #f3f4ef; --ink: #1b2440;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--ground); color: var(--text); font: 15px/1.35 "Barlow", system-ui, sans-serif; overflow: hidden; -webkit-tap-highlight-color: transparent; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--plate); outline-offset: 1px; }
+  .btn { min-height: 44px; min-width: 44px; padding: 8px 12px; border-radius: 8px; background: var(--raised); border: 1px solid var(--line); white-space: nowrap; }
+
+  .app { display: grid; grid-template-columns: 1fr 272px; height: 100%; }
+  .main { position: relative; min-width: 0; }
+  #map { position: absolute; inset: 0; }
+
+  .zoom { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .zoom .btn { width: 48px; height: 48px; padding: 0; font-size: 22px; background: rgba(16, 17, 19, .9); }
+  .zoom svg { display: block; margin: auto; }
+  #youBtn[aria-pressed="true"] { background: var(--plate); color: var(--ink); }
+
+  #legend { position: absolute; left: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-radius: 8px; background: rgba(16, 17, 19, .88); font-size: 13px; pointer-events: none; }
+  #legend span { display: flex; align-items: center; gap: 7px; }
+  #legend i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+
+  .you { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 5px solid #2f6fed; box-shadow: 0 0 0 2px #fff, 0 2px 8px #000; }
+  .picked { width: 40px; height: 40px; border-radius: 50%; border: 3px solid #fff; pointer-events: none; }
+
+  aside { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+  .head { display: flex; gap: 6px; padding: 8px 8px 6px; }
+  [hidden] { display: none !important; }
+  #placeBtn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+
+  /* The count, on the thing these cameras read */
+  .plate { position: relative; margin: 2px 8px 6px; padding: 7px 10px 8px; border-radius: 10px; background: var(--plate); color: var(--ink); text-align: center; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; box-shadow: inset 0 0 0 2px var(--plate), inset 0 0 0 4px var(--ink); }
+  .plate::before { content: ""; position: absolute; inset: 11px 14px auto; height: 8px; background: radial-gradient(circle at 4px 4px, #8d9298 3.4px, transparent 4px) left / 8px 8px no-repeat, radial-gradient(circle at 4px 4px, #8d9298 3.4px, transparent 4px) right / 8px 8px no-repeat; }
+  .plate span { display: block; font-size: 14px; line-height: 1.15; }
+  .plate strong { display: block; font-size: 58px; line-height: .98; font-weight: 700; letter-spacing: .05em; margin-right: -.05em; font-variant-numeric: tabular-nums; }
+
+  .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0 8px 6px; }
+  .pick .btn[aria-pressed="true"] { border-color: var(--plate); font-weight: 600; }
+  .pick .btn[aria-pressed="false"] { background: none; color: var(--muted); }
+
+  #status { padding: 0 12px 6px; font-size: 14px; color: var(--muted); }
+  #status.bad { color: var(--other); }
+  #status:empty { display: none; }
+
+  #list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; width: 100%; min-height: 52px; padding: 7px 10px; margin-bottom: 4px; text-align: left; border: 0; border-radius: 8px; background: var(--raised); }
+  .row > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row b { font-weight: 600; color: var(--maker); }
+  .row .who, .row .dir { font-size: 13.5px; color: var(--muted); }
+  .row .far, .row .dir { text-align: right; }
+  #note { padding: 4px 4px 8px; margin: 0; font-size: 14.5px; color: var(--muted); }
+  #note:empty { display: none; }
+
+  #detail { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
+  #detail h1 { margin: 6px 0 10px; font-size: 25px; line-height: 1.1; font-weight: 600; color: var(--maker); overflow-wrap: anywhere; }
+  dl { margin: 0 0 12px; }
+  dl div { display: grid; grid-template-columns: 78px 1fr; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  #detail p { margin: 0 0 10px; }
+  #detail .fine { font-size: 13px; color: var(--muted); }
+
+  footer { padding: 6px 10px 8px; font-size: 11px; line-height: 1.3; color: var(--muted); border-top: 1px solid var(--line); }
+
+  @media (max-width: 640px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 48% 52%; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+    .plate strong { font-size: 42px; }
+  }
+  /* A phone: short on its side, or with little room above the panel */
+  @media (max-width: 640px), (max-height: 460px) {
+    .zoom { display: grid; grid-template-columns: auto auto; }
+    footer { font-size: 10px; padding-block: 4px 6px; }
+  }
+  @media (max-height: 460px) {
+    .plate strong { font-size: 34px; }
+    .plate, .pick, .head { margin-bottom: 4px; }
+    .head { padding-bottom: 2px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="main">
+    <div id="map"></div>
+    <div class="zoom">
+      <button class="btn" id="inBtn" type="button" aria-label="Zoom in">+</button>
+      <button class="btn" id="outBtn" type="button" aria-label="Zoom out">−</button>
+      <button class="btn" id="youBtn" type="button" aria-label="Keep the map on you" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5" stroke="currentColor" stroke-width="2"/></svg>
+      </button>
+      <button class="btn" id="allBtn" type="button" aria-label="Show the whole country">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+    </div>
+    <div id="legend">
+      <span><i style="background: var(--flock)"></i>Flock Safety</span>
+      <span id="otherKey"><i style="background: var(--other)"></i>Other makers</span>
+    </div>
+  </div>
+  <aside>
+    <div class="head" id="head">
+      <button class="btn" id="placeBtn" type="button">Set location</button>
+      <button class="btn" id="hereBtn" type="button">Here</button>
+      <button class="btn" id="unitsBtn" type="button">mi</button>
+    </div>
+    <div class="head" id="detailHead" hidden><button class="btn" id="backBtn" type="button">All cameras</button></div>
+    <div id="overview">
+      <div class="plate" id="plate" aria-live="polite"><span id="plateTop">Near you</span><strong id="count">–</strong><span id="plateBottom">License plate readers</span></div>
+      <div class="pick" role="group" aria-label="Which cameras to show">
+        <button class="btn" id="everyBtn" type="button" aria-pressed="true">All makers</button>
+        <button class="btn" id="flockBtn" type="button" aria-pressed="false">Flock only</button>
+      </div>
+    </div>
+    <div id="status"></div>
+    <div id="list"><p id="note"></p></div>
+    <section id="detail" hidden></section>
+    <footer>Cameras mapped by DeFlock and OpenStreetMap volunteers (ODbL)<span id="asOf"></span>. Map from OpenFreeMap and OpenMapTiles. Your exact location isn't sent to frunk.store. Not affiliated with Flock Safety.</footer>
+  </aside>
+</div>
+<script type="module" src="flock.js"></script>
+<script src="/sw-register.js"></script>
+</body>
+</html>

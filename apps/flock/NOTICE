@@ -1,0 +1,25 @@
+Flock Camera Map uses these works by other people.
+
+fonts/     Barlow and Barlow Condensed, from the npm packages
+           @fontsource/barlow and @fontsource/barlow-condensed 5.3.1.
+           SIL Open Font License 1.1; see fonts/OFL.txt.
+
+data/      License plate reader locations, copyright OpenStreetMap
+           contributors, Open Database License (ODbL) 1.0
+           (https://www.openstreetmap.org/copyright). Most were mapped through
+           DeFlock (https://deflock.org), whose map publishes the files this
+           copy is made from. The pieces here are a derived database under the
+           same license. tools/build-flock.mjs makes them.
+
+The map library is the copy of MapLibre GL JS in apps/planes; see
+apps/planes/NOTICE.
+
+Data, fetched when the app runs and not stored in this repository:
+
+Cameras    the same source, through apps/api/cameras.js.
+Base map   OpenFreeMap (https://openfreemap.org) with tiles from OpenMapTiles
+           (https://openmaptiles.org) and data from OpenStreetMap contributors
+           (ODbL).
+
+This app is not affiliated with or endorsed by Flock Safety. The name says
+which cameras the map shows.

@@ -312,10 +312,25 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   records go out of date, so a route is shown only when the plane is near the
   line between its two airports. The labels are in B612, the typeface Airbus
   commissioned for cockpit displays. See `apps/planes/NOTICE`.
-- Distances in Pit Stop, What's Around Me, Planes Overhead and Sky Events,
+- `apps/flock`, `apps/api/cameras.js` and `apps/api/_cameras.js`: Flock Camera
+  Map, the license plate readers (ALPRs) around the car, Flock Safety's and
+  other makers', with a cone for the way each one points. The locations are
+  OpenStreetMap's (ODbL), mapped by volunteers, most of them through DeFlock,
+  whose map publishes them once a day as one 40 MB file for the US and a small
+  one for Canada. The function cuts them into 2 degree squares, plus one answer
+  with counts for the zoomed-out map, and the CDN keeps each for six hours. The
+  app asks by the square, so the site never gets the car's exact location. When
+  the source can't be reached, the app uses the copy in `apps/flock/data`, made
+  by `npm run build:flock`; rerun that now and then. While the browser shares
+  the location, the map and the count follow the car until it's dragged. How
+  far a camera can read isn't in the data, so the cones show direction only.
+  The public Overpass servers weren't used: the main one doesn't allow
+  commercial sites and Private.coffee's had no database when this was built.
+  The map library is the copy in `apps/planes`. See `apps/flock/NOTICE`.
+- Distances in Pit Stop, What's Around Me, Planes Overhead, Flock Camera Map and Sky Events,
   and Weather's wind (mph or km/h), come in miles or kilometres
   (`apps/_shared/units.js`). The mi/km button next to Here in Pit Stop, What's
-  Around Me and Planes Overhead switches them for all five apps; Weather's °F/°C button
+  Around Me, Planes Overhead and Flock Camera Map switches them for all six apps; Weather's °F/°C button
   sets only temperature and rain. Until it's tapped, browsers set to US or
   UK English get miles.
 - `apps/speedtest`: Speed Test. Download, upload, ping, jitter and ping under
@@ -1318,11 +1333,11 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   lives at `games/terrarium/`; the shared helpers it needs are copied into
   `apps/terrarium/engine/`.
 - `apps/_shared/place.js`: the location picker. Star Map, Weather,
-  Satellites, Sky Events, What's Around Me, Pit Stop and Planes Overhead share
+  Satellites, Sky Events, What's Around Me, Pit Stop, Planes Overhead and Flock Camera Map share
   one saved place (`frunk.place` in localStorage). A place picked as the car's location
   follows the car: when the browser already shares the location, each app
   checks it on start and moves the place once the car is more than 5 km
-  away. What's Around Me, Pit Stop and Planes Overhead always use the car's
+  away. What's Around Me, Pit Stop, Planes Overhead and Flock Camera Map always use the car's
   location when they're allowed to.
 - `apps/_shared/awake.js`: keeps the screen on (Screen Wake Lock) while Sleep
   Sounds plays, while Campfire shows, and on the phone page while it sends
