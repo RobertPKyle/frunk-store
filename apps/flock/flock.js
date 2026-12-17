@@ -1,7 +1,7 @@
 // Flock Camera Map: the license plate readers around the car, from the
 // locations volunteers have put on OpenStreetMap. Close up, each camera is a
 // dot with a cone for the way it points; zoomed out, dots show how many there
-// are. Cameras load by the 2 degree square (/api/cameras), so this site never
+// are. Cameras load by the 2 degree square (data/), so this site never
 // gets the car's exact location.
 import { Map as MapView, Marker } from '../planes/maplibre/maplibre-gl.mjs';
 import { CLOSE, COLORS, mapStyle } from './map-style.js';
@@ -9,7 +9,7 @@ import { getPlace, herePlace, locationError, pickPlace, savePlace } from '../_sh
 import { setMiles, useMiles } from '../_shared/units.js';
 import { keepAwake } from '../_shared/awake.js';
 
-const CELL = 2;                     // degrees, as in apps/api/_cameras.js
+const CELL = 2;                     // degrees, as in tools/build-flock.mjs
 const WAIT = 15_000;                // a request that hasn't answered by now has failed
 const RETRY = 20_000;
 const LIST_MAX = 40;
@@ -84,18 +84,13 @@ function facing(cam) {
 
 // ---------- camera data ----------
 
-// The function's answer, or the copy saved with the app when it has none.
-// Panning asks again before the last answer is in, so requests are shared.
+// Panning asks again before the last answer is in, so requests are shared
 const asked = new Map();
 function piece(key) {
   if (!asked.has(key)) asked.set(key, ask(key).finally(() => asked.delete(key)));
   return asked.get(key);
 }
 async function ask(key) {
-  try {
-    const res = await fetch(`/api/cameras?cell=${key}`, { signal: AbortSignal.timeout(WAIT) });
-    if (res.ok) return await res.json();
-  } catch {}
   const res = await fetch(`data/${key}.json`, { signal: AbortSignal.timeout(WAIT) });
   if (res.status === 404) return { at: '', brands: [], operators: [], mounts: [], cams: [] };   // no cameras there
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

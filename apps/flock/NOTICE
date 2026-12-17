@@ -16,7 +16,6 @@ apps/planes/NOTICE.
 
 Data, fetched when the app runs and not stored in this repository:
 
-Cameras    the same source, through apps/api/cameras.js.
 Base map   OpenFreeMap (https://openfreemap.org) with tiles from OpenMapTiles
            (https://openmaptiles.org) and data from OpenStreetMap contributors
            (ODbL).

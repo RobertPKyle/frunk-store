@@ -312,21 +312,21 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   records go out of date, so a route is shown only when the plane is near the
   line between its two airports. The labels are in B612, the typeface Airbus
   commissioned for cockpit displays. See `apps/planes/NOTICE`.
-- `apps/flock`, `apps/api/cameras.js` and `apps/api/_cameras.js`: Flock Camera
-  Map, the license plate readers (ALPRs) around the car, Flock Safety's and
-  other makers', with a cone for the way each one points. The locations are
-  OpenStreetMap's (ODbL), mapped by volunteers, most of them through DeFlock,
-  whose map publishes them once a day as one 40 MB file for the US and a small
-  one for Canada. The function cuts them into 2 degree squares, plus one answer
-  with counts for the zoomed-out map, and the CDN keeps each for six hours. The
-  app asks by the square, so the site never gets the car's exact location. When
-  the source can't be reached, the app uses the copy in `apps/flock/data`, made
-  by `npm run build:flock`; rerun that now and then. While the browser shares
-  the location, the map and the count follow the car until it's dragged. How
-  far a camera can read isn't in the data, so the cones show direction only.
-  The public Overpass servers weren't used: the main one doesn't allow
-  commercial sites and Private.coffee's had no database when this was built.
-  The map library is the copy in `apps/planes`. See `apps/flock/NOTICE`.
+- `apps/flock`: Flock Camera Map, the license plate readers (ALPRs) around the
+  car, Flock Safety's and other makers', with a cone for the way each one
+  points. The locations are OpenStreetMap's (ODbL), mapped by volunteers, most
+  of them through DeFlock, whose map publishes them once a day as one 40 MB file
+  for the US and a small one for Canada. `npm run build:flock` downloads them
+  and cuts them into 2 degree squares in `apps/flock/data`, plus one file with
+  counts for the zoomed-out map. The app loads by the square, so the site never
+  gets the car's exact location. Rerun the build and deploy now and then, as the
+  app shows the data's date and has no live source: DeFlock's server refuses
+  Vercel (HTTP 403). While the browser shares the location, the map and the
+  count follow the car until it's dragged. How far a camera can read isn't in
+  the data, so the cones show direction only. The public Overpass servers
+  weren't used: the main one doesn't allow commercial sites and Private.coffee's
+  had no database when this was built. The map library is the copy in
+  `apps/planes`. See `apps/flock/NOTICE`.
 - Distances in Pit Stop, What's Around Me, Planes Overhead, Flock Camera Map and Sky Events,
   and Weather's wind (mph or km/h), come in miles or kilometres
   (`apps/_shared/units.js`). The mi/km button next to Here in Pit Stop, What's
