@@ -36,6 +36,7 @@
     "build:md": "node tools/build-clownmdemu.mjs",
     "build:flock": "node tools/build-flock.mjs",
     "build:policetech": "node tools/build-policetech.mjs",
+    "build:tickettowns": "node tools/build-tickettowns.mjs",
     "build:og": "node tools/build-og.mjs",
     "dev": "node tools/dev.mjs",
     "stripe:setup": "node tools/stripe-setup.mjs",

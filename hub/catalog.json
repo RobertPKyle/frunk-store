@@ -9,7 +9,7 @@
     { "id": "strategy", "apps": ["openttd", "city", "fheroes2", "blocks", "craft4k", "hoodfellas"] },
     { "id": "adventure", "apps": ["adventure", "text", "ascii", "wagon"] },
     { "id": "camp", "apps": ["sleep", "fireplace", "terrarium", "audiobooks", "fatmusic", "stars", "skyevents", "satellites", "weather", "fractal"] },
-    { "id": "road", "apps": ["policetech", "flock", "nearby", "pitstop", "planes", "under", "beach", "postcard", "speedtest", "brain", "probe", "mydata"] }
+    { "id": "road", "apps": ["tickettowns", "policetech", "flock", "nearby", "pitstop", "planes", "under", "beach", "postcard", "speedtest", "brain", "probe", "mydata"] }
   ],
   "partners": [
     {
@@ -264,6 +264,16 @@
         "Road Trip",
         "Tool"
       ]
+    },
+    {
+      "id": "tickettowns",
+      "name": "Ticket Towns",
+      "tagline": "See which towns around you live off fines, by their own numbers. The one on top got 95% of the money it raised itself that way. US only.",
+      "path": "/tickettowns/",
+      "icon": "/tickettowns/icon.svg",
+      "input": "touch",
+      "tags": ["Road Trip", "Tool"],
+      "added": "2026-12-18"
     },
     {
       "id": "policetech",

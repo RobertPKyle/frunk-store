@@ -1,0 +1,41 @@
+Ticket Towns uses these works by other people.
+
+fonts/     Overpass, from the npm package @fontsource/overpass 5.3.1. SIL Open
+           Font License 1.1; see fonts/OFL.txt. The letters in icon.svg are
+           drawn from it too.
+
+data/      towns.json: the US Census Bureau's 2022 Census of Governments
+           finance files and its 2023 and 2024 Annual Surveys of State and
+           Local Government Finances, individual unit files (public domain),
+           https://www.census.gov/programs-surveys/gov-finances.html. Town
+           locations: the Bureau's 2022 Gazetteer (public domain).
+           Changed: only cities, towns, villages and townships that answered
+           themselves are kept, each with its newest answer; answers that look
+           incomplete are left out; revenue is summed into a few groups.
+
+           The Census Bureau asks that these cautions go with the data: it has
+           not reviewed the individual units' data as separate time series, so
+           caution must be exercised in their use and interpretation. The data
+           may contain high levels of non-sampling error, such as nonresponse,
+           differences in how questions were read, and mistakes in recording
+           and coding. The Bureau is the source of the original data only. It
+           has not sanctioned, conducted or reviewed the percentages, rankings
+           or conclusions in this app, which are frunk.store's own.
+
+           states.json: state shapes by the US Census Bureau, public domain,
+           from the npm package us-atlas 3.0.1 by Michael Bostock (ISC
+           license).
+
+           tools/build-tickettowns.mjs makes these files.
+
+The map library is the copy of MapLibre GL JS in apps/planes; see
+apps/planes/NOTICE.
+
+Data, fetched when the app runs and not stored in this repository:
+
+Base map   OpenFreeMap (https://openfreemap.org) with tiles from OpenMapTiles
+           (https://openmaptiles.org) and data from OpenStreetMap contributors
+           (ODbL).
+
+This app is not affiliated with or endorsed by the Census Bureau or any town it
+lists.

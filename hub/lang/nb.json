@@ -135,6 +135,7 @@
     "under": {"name":"Hva er under meg","tagline":"Berget under bilen forklart enkelt: en borekjerne gjennom tiden, hvor gammelt hvert lag er, og fossiler funnet i nærheten."},
     "beach": {"name":"Strandforhold","tagline":"Vanntemperatur, bølger, vind og tidevann nær bilen, tegnet som en strand du leser med ett blikk."},
     "pitstop": { "name": "Pitstopp", "tagline": "Toaletter, kaffe, mat og butikker i gangavstand fra laderen, med det som er åpent nå." },
+    "tickettowns": {"name":"Bøtebyer","tagline":"Se hvilke steder rundt deg som lever av bøter, etter deres egne tall. Den på topp hentet 95 % av sine egne inntekter slik. Bare USA."},
     "policetech": {"name":"Politiets teknologi nær deg","tagline":"Se hvilken overvåkingsteknologi politiet rundt deg er registrert med: droner, ansiktsgjenkjenning, skiltlesere og ni andre typer. Bare USA."},
     "flock": {"name":"Kart over Flock-kameraer","tagline":"Finn Flock-kameraer og andre skiltlesere rundt bilen, og se hvilken vei hver av dem peker. USA og Canada."},
     "planes": {"name":"Fly over deg","tagline":"En flyradar i sanntid. Se hva som flyr over deg, hvor det skal, og hvor du skal se etter det."},

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Ticket Towns</title>
+<link rel="stylesheet" href="../planes/maplibre/maplibre-gl.css">
+<style>
+  @font-face { font-family: Overpass; src: url(fonts/overpass-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: Overpass; src: url(fonts/overpass-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: Overpass; src: url(fonts/overpass-latin-800-normal.woff2) format("woff2"); font-weight: 800; font-display: swap; }
+
+  /* US road signs: the green of the ones that name towns, the white of the ones that set a limit */
+  :root {
+    --green: #005a40; --deep: #00442f; --night: #14231c; --sheet: #fff; --ink: #101010;
+    --soft: #bfe0d2; --line: rgba(255, 255, 255, .3); --warn: #ffd23f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--night); color: #fff; font: 15.5px/1.35 Overpass, system-ui, sans-serif; overflow: hidden; -webkit-tap-highlight-color: transparent; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 3px solid var(--warn); outline-offset: 1px; }
+  [hidden] { display: none !important; }
+  .btn { min-height: 44px; min-width: 44px; padding: 8px 12px; border-radius: 7px; background: var(--deep); border: 1px solid var(--line); white-space: nowrap; }
+
+  .app { display: grid; grid-template-columns: 1fr 334px; height: 100%; }
+  .main { position: relative; min-width: 0; }
+  #map { position: absolute; inset: 0; }
+
+  .zoom { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .zoom .btn { width: 48px; height: 48px; padding: 0; font-size: 24px; }
+  .zoom svg { display: block; margin: auto; }
+  svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  #legend { position: absolute; left: 8px; bottom: 8px; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 5px 8px; max-width: calc(100% - 16px); padding: 7px 10px; border-radius: 7px; background: rgba(10, 22, 17, .9); font-size: 13px; line-height: 1.2; pointer-events: none; }
+  #legend i { width: 26px; height: 19px; border-radius: 3px; background: #fff; box-shadow: inset 0 0 0 1.5px #fff, inset 0 0 0 3px #101010; }
+  #legend i.low { background: var(--green); box-shadow: inset 0 0 0 1.5px var(--green), inset 0 0 0 2.5px #fff; }
+
+  .you { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 5px solid #3d8bff; box-shadow: 0 0 0 2px #fff, 0 2px 8px #000; pointer-events: none; }
+  .you.around { width: 52px; height: 52px; background: none; border-width: 3px; box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff; }
+  .picked { width: 58px; height: 58px; border-radius: 50%; border: 3px solid var(--warn); pointer-events: none; }
+
+  aside { display: flex; flex-direction: column; min-height: 0; background: var(--green); }
+  .head { display: flex; gap: 6px; padding: 8px 8px 0; }
+  #placeBtn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  #status { padding: 8px 12px 0; font-size: 14.5px; }
+  #status.bad { color: var(--warn); }
+  #status:empty { display: none; }
+  #scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 10px; }
+
+  /* A speed limit sign, with the share of a town's money in place of the speed */
+  .limit { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 108px; height: 130px; padding-top: 5px; border-radius: 10px; background: var(--sheet); color: var(--ink); box-shadow: inset 0 0 0 4px var(--sheet), inset 0 0 0 7px var(--ink); line-height: 1; font-weight: 800; }
+  .limit span { font-size: 23px; }
+  .limit b { display: flex; align-items: flex-start; margin-top: 3px; font-size: 59px; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: lining-nums; }
+  .limit b.long { font-size: 42px; margin: 8px 0; }
+  .limit i { margin: .2em 0 0 1px; font-size: .42em; font-style: normal; letter-spacing: 0; }
+  .sum { display: flex; align-items: center; gap: 13px; padding: 12px 2px 4px; }
+  .sum p { margin: 0; font-size: 16px; line-height: 1.28; text-wrap: pretty; }
+  .sum p + p { margin-top: 7px; font-size: 14px; color: var(--soft); }
+
+  .sorts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 12px 0 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .sorts button { min-height: 44px; padding: 6px 4px; border: 0; background: var(--deep); font-size: 14.5px; }
+  .sorts button + button { border-left: 1px solid var(--line); }
+  .sorts button[aria-pressed="true"] { background: #fff; color: var(--green); font-weight: 800; }
+
+  /* Lists are the green signs that give the towns ahead and how far they are */
+  h2 { margin: 16px 2px 6px; font-size: 15px; font-weight: 600; color: var(--soft); }
+  .sign { border: 2px solid #fff; border-radius: 11px; overflow: hidden; }
+  .row { display: grid; grid-template-columns: 54px 1fr auto; align-items: center; gap: 0 11px; width: 100%; min-height: 58px; padding: 7px 11px 7px 8px; text-align: left; border: 0; background: none; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .plate { display: grid; place-items: center; height: 36px; padding-top: 3px; border-radius: 5px; background: var(--sheet); color: var(--ink); box-shadow: inset 0 0 0 2px var(--sheet), inset 0 0 0 3.5px var(--ink); font-weight: 800; font-size: 17px; line-height: 1; }
+  .plate.low { background: none; color: #fff; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .75); font-size: 15.5px; }
+  .row > div:nth-child(2) { min-width: 0; }
+  .row b { display: block; font-size: 18.5px; font-weight: 800; line-height: 1.1; overflow-wrap: anywhere; }
+  .row span { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.2; color: var(--soft); }
+  .row em { font-style: normal; font-size: 18.5px; font-weight: 800; white-space: nowrap; }
+  .more { width: 100%; margin-top: 8px; }
+
+  h1 { margin: 14px 2px 1px; font-size: 30px; line-height: 1.05; font-weight: 800; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  .where { margin: 0 2px; color: var(--soft); }
+  .dollar { display: flex; height: 40px; margin: 2px 0 8px; gap: 2px; border-radius: 6px; overflow: hidden; }
+  .dollar i { min-width: 2px; background: var(--c); }
+  .parts { margin: 0; padding: 0 2px; list-style: none; }
+  .parts li { display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 9px; padding: 3.5px 0; }
+  .parts li::before { content: ""; width: 14px; height: 14px; border-radius: 3px; background: var(--c); }
+  .parts li:first-child { font-weight: 800; }
+  .facts { margin: 0; padding: 0; list-style: none; }
+  .facts li { padding: 9px 11px; background: var(--deep); border-radius: 8px; line-height: 1.3; }
+  .facts li + li { margin-top: 5px; }
+  .facts b { display: block; font-size: 21px; font-weight: 800; line-height: 1.15; }
+  .fine { margin: 12px 2px 0; font-size: 13.5px; line-height: 1.38; color: var(--soft); }
+  .none { margin: 12px 2px 0; }
+
+  footer { padding: 6px 10px 7px; font-size: 11px; line-height: 1.3; color: var(--soft); background: var(--deep); }
+
+  @media (max-width: 640px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 38% 62%; }
+  }
+  /* A phone: short on its side, or with little room above the panel */
+  @media (max-width: 640px), (max-height: 460px) {
+    .zoom { display: grid; grid-template-columns: auto auto; }
+    footer { font-size: 10px; padding-block: 4px 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="main">
+    <div id="map"></div>
+    <div class="zoom">
+      <button class="btn" id="inBtn" type="button" aria-label="Zoom in">+</button>
+      <button class="btn" id="outBtn" type="button" aria-label="Zoom out">−</button>
+      <button class="btn" id="youBtn" type="button" aria-label="Back to your place">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
+      </button>
+      <button class="btn" id="allBtn" type="button" aria-label="Show the whole country">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg>
+      </button>
+    </div>
+    <div id="legend"><i></i><span>Ticket town: 10% or more of its own money is fines</span><i class="low" id="lowKey"></i><span id="lowText">Other towns</span></div>
+  </div>
+  <aside>
+    <div class="head" id="head">
+      <button class="btn" id="placeBtn" type="button">Set location</button>
+      <button class="btn" id="hereBtn" type="button">Here</button>
+      <button class="btn" id="unitsBtn" type="button">mi</button>
+    </div>
+    <div class="head" id="backHead" hidden><button class="btn" id="backBtn" type="button">Back</button></div>
+    <div id="status" role="status"></div>
+    <div id="scroll">
+      <section id="overview">
+        <div class="sum" id="sum"></div>
+        <div class="sorts" id="sorts" role="group" aria-label="Sort towns by">
+          <button type="button" data-sort="share">Share</button><button type="button" data-sort="each">Per resident</button><button type="button" data-sort="total">Total</button>
+        </div>
+        <div id="list"></div>
+        <p class="fine">A ticket town got 10% or more of the money it raised itself from fines, and at least $50,000. Aid from the state and the federal government doesn't count as its own.</p>
+        <p class="fine">Towns gave these amounts to the US Census Bureau in its 2022 to 2024 surveys, and each town shows its newest answer. The Bureau doesn't vouch for any single town's numbers, and some can be wrong. Towns that didn't answer, or whose answers look incomplete, are left out.</p>
+        <p class="fine">Fines are all penalties for breaking a law: traffic and parking tickets, code violations, court fees after a conviction and forfeited bail. In some states most of that money goes to the state or the county, so a town can write many tickets and show little here.</p>
+        <p class="fine">The percentages and rankings are frunk.store's own math, not the Bureau's. Your exact location isn't sent to frunk.store.</p>
+      </section>
+      <section id="detail" hidden></section>
+    </div>
+    <footer>Amounts: US Census Bureau, State and Local Government Finances. Map: OpenFreeMap, OpenMapTiles, OpenStreetMap.</footer>
+  </aside>
+</div>
+<script type="module" src="tickettowns.js"></script>
+<script src="/sw-register.js"></script>
+</body>
+</html>

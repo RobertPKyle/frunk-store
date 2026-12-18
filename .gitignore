@@ -6,6 +6,7 @@ node_modules
 tools/.doom-build
 tools/.towns-build
 tools/.policetech-build
+tools/.tickettowns-build
 apps/doom/freedoom/*.wad.gz
 tools/.scummvm-build
 apps/adventure/games/*.zip

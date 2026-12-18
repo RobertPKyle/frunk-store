@@ -924,6 +924,58 @@ await check('police tech shows kinds, agencies, sources and the whole country', 
   }
 });
 
+await check('ticket towns shows the towns nearby, one town and the whole country', async () => {
+  const app = appFrame(), frame = () => page.frames().find(f => f.url().includes('/tickettowns/'));
+  const sum = app.locator('#sum'), board = name => app.locator('h2').filter({ hasText: name }).locator('+ .sign .row');
+  const at = place => frame().evaluate(p => localStorage.setItem('frunk.place', JSON.stringify(p)), place);
+  await openFromHub(/Ticket Towns/);
+  await app.locator('.fp-picker, #map canvas').first().waitFor();
+  const before = await frame().evaluate(() => {
+    const was = localStorage.getItem('frunk.place');
+    for (const key of ['tickettowns.zoom', 'tickettowns.sort']) localStorage.removeItem(key);
+    return was;
+  });
+  try {
+    await at({ lat: 41.4993, lon: -81.6944, name: 'Cleveland' });
+    await openFromHub(/Ticket Towns/);
+    await sum.filter({ hasText: /95.*Linndale, OH raised itself/s }).waitFor();
+    const first = board('Within 25 miles').first();
+    if (!/Linndale/.test(await first.innerText())) throw new Error(`list starts with ${await first.innerText()}`);
+    await board('Top of Ohio').first().waitFor();
+    await page.screenshot({ path: shots + 'tickettowns.png' });
+
+    // The parts of a town's dollar add up, and its facts are there
+    await clickTo(first, app.locator('.facts li').first());
+    const parts = await app.locator('.parts li span:last-child').allInnerTexts(), whole = parts.reduce((a, t) => a + parseFloat(t), 0);
+    if (Math.abs(whole - 100) > 1) throw new Error(`the parts add up to ${whole}%: ${parts.join(', ')}`);
+    await app.locator('.facts').filter({ hasText: /\$8,542.*144 residents.*No\. 1 of/s }).waitFor();
+    await page.screenshot({ path: shots + 'tickettowns-town.png' });
+    await clickTo(app.locator('#backBtn'), sum);
+
+    await clickTo(app.locator('#allBtn'), app.locator('h2').filter({ hasText: 'Most reliant on fines' }));
+    await clickTo(app.locator('[data-sort=total]'), app.locator('h2').filter({ hasText: 'Most fines in all' }));
+    if (!/New York, NY/.test(await board('Most fines in all').first().innerText())) throw new Error('New York is not first by total');
+    await page.screenshot({ path: shots + 'tickettowns-country.png' });
+
+    // With no ticket town around, it says where the closest is
+    await at({ lat: 34.05, lon: -118.24, name: 'Los Angeles' });
+    await openFromHub(/Ticket Towns/);
+    await sum.filter({ hasText: /The closest ticket town is .+ mi \w+\./ }).waitFor();
+
+    // Outside the US it says so, and shows the whole country
+    await at({ lat: 51.51, lon: -0.13, name: 'London' });
+    await openFromHub(/Ticket Towns/);
+    await sum.filter({ hasText: 'the most in the country' }).waitFor();
+    await app.locator('#youBtn').click();
+    await sum.filter({ hasText: 'United States only' }).waitFor();
+  } finally {
+    await frame()?.evaluate(was => {
+      for (const key of ['tickettowns.zoom', 'tickettowns.sort']) localStorage.removeItem(key);
+      if (was) localStorage.setItem('frunk.place', was); else localStorage.removeItem('frunk.place');
+    }, before);
+  }
+});
+
 await check('audiobooks streams a book, survives a lost connection and remembers the place', async () => {
   await openFromHub(/Audiobooks/);
   const app = appFrame();

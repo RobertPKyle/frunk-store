@@ -21,7 +21,7 @@ export const NAMES = {
   probe: 'Car Benchmark', puzzles: 'Logic Puzzles', quake: 'LibreQuake', retro: 'Retro Console', rocks: 'Rocks\'n\'Diamonds',
   roguerogue: 'Rogue Rogue', rott: 'Rise of the Triad', satellites: 'Satellite Tracker', send: 'Send from phone', skyevents: 'Sky Events',
   sleep: 'Sleep Sounds', solitaire: 'Solitaire', sopwith: 'Sopwith', speedtest: 'Speed Test', stars: 'Star Map', stockfish: 'Chess vs Stockfish',
-  supertux: 'SuperTux', terrarium: 'Terrarium', text: 'Text Adventures', tic80: 'Tiny Games', under: 'What\'s Under Me',
+  supertux: 'SuperTux', terrarium: 'Terrarium', text: 'Text Adventures', tic80: 'Tiny Games', tickettowns: 'Ticket Towns', under: 'What\'s Under Me',
   wagon: 'Wagon Trail 1848', weather: 'Weather', wolf3d: 'Wolfenstein 3D',
   shared: 'Shared by several apps', other: 'Other',
 };
