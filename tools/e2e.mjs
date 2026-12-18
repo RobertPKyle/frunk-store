@@ -875,6 +875,55 @@ await check('flock camera map shows cameras, details and the whole country', asy
   }
 });
 
+await check('police tech shows kinds, agencies, sources and the whole country', async () => {
+  const home = { lat: 34.05, lon: -118.24, name: 'Los Angeles' };
+  const app = appFrame(), frame = () => page.frames().find(f => f.url().includes('/policetech/'));
+  const count = app.locator('#count'), rows = app.locator('.row:visible'), tile = name => app.locator('.kind').filter({ hasText: name });
+  await openFromHub(/Police Tech Near You/);
+  await app.locator('.fp-picker, #map canvas').first().waitFor();
+  const before = await frame().evaluate(place => {
+    const was = localStorage.getItem('frunk.place');
+    localStorage.setItem('frunk.place', JSON.stringify(place));
+    localStorage.removeItem('policetech.zoom');
+    return was;
+  }, home);
+  try {
+    await openFromHub(/Police Tech Near You/);
+    await count.filter({ hasText: /^(9|1[0-2])$/ }).waitFor();
+    if (!/Los Angeles Police Department/.test(await rows.first().innerText())) throw new Error(`list starts with ${await rows.first().innerText()}`);
+    await app.locator('h2').filter({ hasText: 'Los Angeles County' }).waitFor();
+    await app.locator('h2').filter({ hasText: /^California$/ }).waitFor();
+    await page.screenshot({ path: shots + 'policetech.png' });
+
+    // One kind: the count is now agencies, and every one listed has it
+    await clickTo(tile('Drones'), app.locator('#about').filter({ hasText: 'aircraft' }));
+    const drones = await tile('Drones').locator('em').innerText();
+    if (await count.innerText() !== drones) throw new Error(`tile says ${drones}, the count ${await count.innerText()}`);
+    for (const text of await rows.allInnerTexts()) if (!/drones/i.test(text)) throw new Error(`no drones in ${text}`);
+
+    // An agency, its records and a source's code; the kind picked comes first
+    await clickTo(rows.first(), app.locator('.entry').first());
+    if (!/Drones/.test(await app.locator('.entry h3').first().innerText())) throw new Error('the kind picked is not first');
+    await clickTo(app.locator('.src').first(), app.locator('.code img, .code canvas').first());
+    await page.screenshot({ path: shots + 'policetech-agency.png' });
+    await clickTo(app.locator('#backBtn'), app.locator('#kinds'));
+    await tile('Drones').click();
+    await count.filter({ hasText: /^(9|1[0-2])$/ }).waitFor();
+
+    await clickTo(app.locator('#allBtn'), count.filter({ hasText: /^\d,\d{3}$/ }));
+    await page.screenshot({ path: shots + 'policetech-country.png' });
+
+    // Outside the US it says so, and shows the whole country
+    await frame().evaluate(() => localStorage.setItem('frunk.place', JSON.stringify({ lat: 51.51, lon: -0.13, name: 'London' })));
+    await openFromHub(/Police Tech Near You/);
+    await count.filter({ hasText: /^\d,\d{3}$/ }).waitFor();
+    await app.locator('#youBtn').click();
+    await app.locator('#sumNote').filter({ hasText: 'United States only' }).waitFor();
+  } finally {
+    await frame()?.evaluate(was => { if (was) localStorage.setItem('frunk.place', was); else localStorage.removeItem('frunk.place'); }, before);
+  }
+});
+
 await check('audiobooks streams a book, survives a lost connection and remembers the place', async () => {
   await openFromHub(/Audiobooks/);
   const app = appFrame();

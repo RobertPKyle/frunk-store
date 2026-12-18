@@ -5,6 +5,7 @@ node_modules
 .e2e
 tools/.doom-build
 tools/.towns-build
+tools/.policetech-build
 apps/doom/freedoom/*.wad.gz
 tools/.scummvm-build
 apps/adventure/games/*.zip

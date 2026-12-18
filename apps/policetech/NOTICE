@@ -1,0 +1,33 @@
+Police Tech Near You uses these works by other people.
+
+fonts/     Public Sans, from the npm package @fontsource/public-sans 5.3.1.
+           SIL Open Font License 1.1; see fonts/OFL.txt.
+
+data/      Which agency uses which technology: the Atlas of Surveillance
+           (https://atlasofsurveillance.org) by the Electronic Frontier
+           Foundation and the Reynolds School of Journalism at the University
+           of Nevada, Reno. Creative Commons Attribution 4.0
+           (https://creativecommons.org/licenses/by/4.0/). Changed: records are
+           grouped by agency, some misspelled places are corrected, a few
+           records with no findable place are left out, and each agency is put
+           at its town's center.
+
+           Town locations: GeoNames (https://www.geonames.org), Creative
+           Commons Attribution 4.0.
+
+           County shapes (counties.json): US Census Bureau, public domain, from
+           the npm package us-atlas 3.0.1 by Michael Bostock (ISC license).
+
+           tools/build-policetech.mjs makes these files.
+
+The map library is the copy of MapLibre GL JS in apps/planes; see
+apps/planes/NOTICE.
+
+Data, fetched when the app runs and not stored in this repository:
+
+Base map   OpenFreeMap (https://openfreemap.org) with tiles from OpenMapTiles
+           (https://openmaptiles.org) and data from OpenStreetMap contributors
+           (ODbL).
+
+This app is not affiliated with or endorsed by EFF, the University of Nevada,
+Reno, or any police agency or vendor it lists.

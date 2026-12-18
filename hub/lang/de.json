@@ -135,6 +135,7 @@
     "under": {"name":"Was ist unter mir","tagline":"Das Gestein unter deinem Auto, einfach erklärt: ein Bohrkern durch die Erdgeschichte, das Alter jeder Schicht und Fossilien aus der Nähe."},
     "beach": {"name":"Strandbedingungen","tagline":"Wassertemperatur, Wellen, Wind und Gezeiten in deiner Nähe, gezeichnet als Strand, den du auf einen Blick liest."},
     "pitstop": { "name": "Boxenstopp", "tagline": "Toiletten, Kaffee, Essen und Läden in Gehweite der Ladesäule, mit allem, was gerade geöffnet hat." },
+    "policetech": {"name":"Polizeitechnik in deiner Nähe","tagline":"Sieh, welche Überwachungstechnik die Polizei in deiner Umgebung laut öffentlichen Quellen einsetzt: Drohnen, Gesichtserkennung, Kennzeichenleser und neun weitere Arten. Nur USA."},
     "flock": {"name":"Karte der Flock-Kameras","tagline":"Finde Flock-Kameras und andere Kennzeichenleser rund um dein Auto und sieh, wohin jede zeigt. USA und Kanada."},
     "planes": {"name":"Flugzeuge über dir","tagline":"Ein Live-Flugradar. Sieh, was über dich hinwegfliegt, wohin es geht und wo du es am Himmel findest."},
     "postcard": {"name":"Roadtrip-Postkarte","tagline":"Mach aus deinem Standort eine Vintage-Postkarte, mit deinem Ort in großen Kartenbuchstaben, und schick sie aufs Handy."},

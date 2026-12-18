@@ -17,7 +17,7 @@ export const NAMES = {
   elderscrolls: 'The Elder Scrolls', fheroes2: 'fheroes2', fireplace: 'Campfire', flock: 'Flock Camera Map', fractal: 'Fractal Explorer', heretic: 'Blasphemer',
   hocus: 'Hocus Pocus', keen1: 'Commander Keen', keen4: 'Commander Keen 4', mahjong: 'Mahjong', mydata: 'My Data',
   nearby: 'What\'s Around Me', neverball: 'Neverball', neverputt: 'Neverputt', openarena: 'OpenArena', openttd: 'OpenTTD',
-  pinball: 'Pinball', pitstop: 'Pit Stop', planes: 'Planes Overhead', pokeguess: 'Daily Pokémon Guess', pop: 'Prince of Persia', postcard: 'Road Trip Postcard',
+  pinball: 'Pinball', pitstop: 'Pit Stop', planes: 'Planes Overhead', policetech: 'Police Tech Near You', pokeguess: 'Daily Pokémon Guess', pop: 'Prince of Persia', postcard: 'Road Trip Postcard',
   probe: 'Car Benchmark', puzzles: 'Logic Puzzles', quake: 'LibreQuake', retro: 'Retro Console', rocks: 'Rocks\'n\'Diamonds',
   roguerogue: 'Rogue Rogue', rott: 'Rise of the Triad', satellites: 'Satellite Tracker', send: 'Send from phone', skyevents: 'Sky Events',
   sleep: 'Sleep Sounds', solitaire: 'Solitaire', sopwith: 'Sopwith', speedtest: 'Speed Test', stars: 'Star Map', stockfish: 'Chess vs Stockfish',

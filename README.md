@@ -327,10 +327,24 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   weren't used: the main one doesn't allow commercial sites and Private.coffee's
   had no database when this was built. The map library is the copy in
   `apps/planes`. See `apps/flock/NOTICE`.
-- Distances in Pit Stop, What's Around Me, Planes Overhead, Flock Camera Map and Sky Events,
+- `apps/policetech`: Police Tech Near You, the surveillance technology that US
+  police agencies are on record as using, in twelve kinds. The records are the
+  Atlas of Surveillance's, by EFF and the University of Nevada, Reno (CC BY
+  4.0). `npm run build:policetech` downloads them, groups them by agency, puts
+  each agency at its town's center (GeoNames, CC BY 4.0) and writes
+  `apps/policetech/data`: one index with every agency, one file per state with
+  the records' text and sources, and the Census Bureau's county shapes (from the
+  npm package us-atlas). Rerun it with `-- fresh` and deploy now and then, as the
+  app shows the data's date and has no live source. The panel counts agencies
+  based within 10 miles (16 km), plus the county's and the state's wherever
+  their offices are; the county is worked out in the browser. The records are
+  not a full inventory, so an empty tile says "none on record", never "not
+  used". Sources open on a phone through a QR code, as the hub's frame can't
+  open other sites. See `apps/policetech/NOTICE`.
+- Distances in Pit Stop, What's Around Me, Planes Overhead, Flock Camera Map, Police Tech Near You and Sky Events,
   and Weather's wind (mph or km/h), come in miles or kilometres
   (`apps/_shared/units.js`). The mi/km button next to Here in Pit Stop, What's
-  Around Me, Planes Overhead and Flock Camera Map switches them for all six apps; Weather's °F/°C button
+  Around Me, Planes Overhead, Flock Camera Map and Police Tech Near You switches them for all seven apps; Weather's °F/°C button
   sets only temperature and rain. Until it's tapped, browsers set to US or
   UK English get miles.
 - `apps/speedtest`: Speed Test. Download, upload, ping, jitter and ping under
@@ -1333,11 +1347,11 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   lives at `games/terrarium/`; the shared helpers it needs are copied into
   `apps/terrarium/engine/`.
 - `apps/_shared/place.js`: the location picker. Star Map, Weather,
-  Satellites, Sky Events, What's Around Me, Pit Stop, Planes Overhead and Flock Camera Map share
+  Satellites, Sky Events, What's Around Me, Pit Stop, Planes Overhead, Flock Camera Map and Police Tech Near You share
   one saved place (`frunk.place` in localStorage). A place picked as the car's location
   follows the car: when the browser already shares the location, each app
   checks it on start and moves the place once the car is more than 5 km
-  away. What's Around Me, Pit Stop, Planes Overhead and Flock Camera Map always use the car's
+  away. What's Around Me, Pit Stop, Planes Overhead, Flock Camera Map and Police Tech Near You always use the car's
   location when they're allowed to.
 - `apps/_shared/awake.js`: keeps the screen on (Screen Wake Lock) while Sleep
   Sounds plays, while Campfire shows, and on the phone page while it sends

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Police Tech Near You</title>
+<link rel="stylesheet" href="../planes/maplibre/maplibre-gl.css">
+<style>
+  @font-face { font-family: "Public Sans"; src: url(fonts/public-sans-latin-400-normal.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Public Sans"; src: url(fonts/public-sans-latin-600-normal.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: "Public Sans"; src: url(fonts/public-sans-latin-800-normal.woff2) format("woff2"); font-weight: 800; font-display: swap; }
+
+  :root {
+    --ground: #18222d; --panel: #101820; --raised: #1b2631; --line: rgba(219, 231, 241, .14);
+    --text: #eef2f5; --muted: #9fb0bf; --mark: #ffd60a; --ink: #14110a; --bad: #ff9f7a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--ground); color: var(--text); font: 15px/1.4 "Public Sans", system-ui, sans-serif; overflow: hidden; -webkit-tap-highlight-color: transparent; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+  [hidden] { display: none !important; }
+  .btn { min-height: 44px; min-width: 44px; padding: 8px 12px; border-radius: 6px; background: var(--raised); border: 1px solid var(--line); white-space: nowrap; }
+
+  .app { display: grid; grid-template-columns: 1fr 324px; height: 100%; }
+  .main { position: relative; min-width: 0; }
+  #map { position: absolute; inset: 0; }
+
+  .zoom { position: absolute; top: 8px; right: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .zoom .btn { width: 48px; height: 48px; padding: 0; font-size: 22px; background: rgba(16, 24, 32, .92); }
+  .zoom svg { display: block; margin: auto; }
+
+  #legend { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 6px 10px; border-radius: 6px; background: rgba(16, 24, 32, .9); font-size: 13px; line-height: 1.25; pointer-events: none; }
+  #legend i { flex: none; width: 52px; height: 10px; border-radius: 2px; background: linear-gradient(90deg, rgba(255, 214, 10, .08), rgba(255, 214, 10, .85)); }
+  #legend i.tent { width: 24px; height: 20px; border-radius: 0; background: var(--mark); clip-path: polygon(17% 0, 83% 0, 100% 100%, 0 100%); }
+
+  .you { width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 5px solid #3d8bff; box-shadow: 0 0 0 2px #fff, 0 2px 8px #000; pointer-events: none; }
+  .you.around { width: 52px; height: 52px; background: none; border-width: 3px; box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff; }
+  .picked { width: 54px; height: 54px; border-radius: 50%; border: 3px solid #fff; pointer-events: none; }
+
+  aside { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-left: 1px solid var(--line); }
+  .head { display: flex; gap: 6px; padding: 8px 8px 0; }
+  #placeBtn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+
+  /* The numbered markers set beside evidence */
+  .tent { display: grid; place-items: center; flex: none; background: var(--mark); color: var(--ink); clip-path: polygon(12% 0, 88% 0, 100% 100%, 0 100%); font-weight: 800; font-variant-numeric: tabular-nums; }
+
+  #scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
+  .sum { display: flex; align-items: center; gap: 12px; padding: 10px 2px; }
+  .sum .tent { min-width: 78px; height: 62px; padding: 0 19px; font-size: 42px; line-height: 1; letter-spacing: -.02em; }
+  .sum b { display: block; font-size: 16.5px; line-height: 1.2; font-weight: 600; }
+  .sum span { display: block; margin-top: 3px; font-size: 13.5px; line-height: 1.3; color: var(--muted); }
+
+  .kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .kind { position: relative; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; min-width: 0; height: 66px; padding: 6px; border: 0; border-radius: 4px; text-align: left; background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
+  .kind svg { width: 23px; height: 23px; }
+  svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .kind em { position: absolute; top: 7px; right: 7px; font-style: normal; font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .kind span { font-size: 11.5px; line-height: 1.1; font-weight: 600; }
+  .kind.on { background: var(--mark); color: var(--ink); box-shadow: none; }
+  .kinds.picking .kind.on:not([aria-pressed="true"]) { background: rgba(255, 214, 10, .34); color: var(--text); }
+  .kind[aria-pressed="true"] { outline: 3px solid var(--text); outline-offset: -1px; z-index: 1; }
+
+  #about { margin: 10px 2px 0; font-size: 14.5px; }
+  #status { padding: 8px 12px 0; font-size: 14px; color: var(--muted); }
+  #status.bad { color: var(--bad); }
+  #status:empty { display: none; }
+
+  h2 { margin: 16px 2px 6px; font-size: 14px; font-weight: 600; color: var(--muted); }
+  .row { display: grid; grid-template-columns: 34px 1fr; align-items: center; gap: 0 10px; width: 100%; min-height: 56px; padding: 7px 10px 7px 8px; margin-bottom: 4px; text-align: left; border: 0; border-radius: 6px; background: var(--raised); }
+  .row .tent { width: 34px; height: 28px; font-size: 16px; }
+  .row b { display: block; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+  .row span { display: block; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row > div:last-child { min-width: 0; }
+  .more { width: 100%; }
+  .none { margin: 0 2px; color: var(--muted); font-size: 14.5px; }
+
+  h1 { margin: 12px 2px 4px; font-size: 22px; line-height: 1.15; font-weight: 800; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  .where { margin: 0 2px 4px; color: var(--muted); font-size: 14.5px; }
+  .entry { margin-top: 8px; padding: 10px; border-radius: 6px; background: var(--raised); }
+  .entry h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 16.5px; font-weight: 600; line-height: 1.2; }
+  .entry h3 i { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 4px; background: var(--mark); color: var(--ink); }
+  .entry h3 svg { width: 23px; height: 23px; }
+  .entry p { margin: 0 0 8px; overflow-wrap: anywhere; }
+  .entry .fine, .fine { font-size: 13.5px; color: var(--muted); }
+  .src { display: block; width: 100%; margin-top: 6px; text-align: left; font-size: 14px; white-space: normal; background: none; overflow-wrap: anywhere; }
+  .src[aria-expanded="true"] { border-color: var(--text); }
+  .code { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 8px; padding: 12px; border-radius: 6px; background: #fff; color: #14110a; font-size: 13.5px; text-align: center; overflow-wrap: anywhere; }
+  .code div { width: 240px; height: 240px; }
+  .code img, .code canvas { max-width: 100%; }
+  .fine { margin: 12px 2px 4px; }
+
+  footer { padding: 6px 10px 8px; font-size: 11px; line-height: 1.3; color: var(--muted); border-top: 1px solid var(--line); }
+
+  @media (max-width: 640px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 38% 62%; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+  }
+  /* A phone: short on its side, or with little room above the panel */
+  @media (max-width: 640px), (max-height: 460px) {
+    .zoom { display: grid; grid-template-columns: auto auto; }
+    footer { font-size: 10px; padding-block: 4px 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="main">
+    <div id="map"></div>
+    <div class="zoom">
+      <button class="btn" id="inBtn" type="button" aria-label="Zoom in">+</button>
+      <button class="btn" id="outBtn" type="button" aria-label="Zoom out">−</button>
+      <button class="btn" id="youBtn" type="button" aria-label="Back to your place">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
+      </button>
+      <button class="btn" id="allBtn" type="button" aria-label="Show the whole country">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/></svg>
+      </button>
+    </div>
+    <div id="legend"><i id="key"></i><span id="keyText"></span></div>
+  </div>
+  <aside>
+    <div class="head" id="head">
+      <button class="btn" id="placeBtn" type="button">Set location</button>
+      <button class="btn" id="hereBtn" type="button">Here</button>
+      <button class="btn" id="unitsBtn" type="button">mi</button>
+    </div>
+    <div class="head" id="backHead" hidden><button class="btn" id="backBtn" type="button">Back</button></div>
+    <div id="status" role="status"></div>
+    <div id="scroll">
+      <section id="overview">
+        <div class="sum"><div class="tent" id="count">–</div><div><b id="sumTop"></b><span id="sumNote"></span></div></div>
+        <div class="kinds" id="kinds" role="group" aria-label="Kinds of police technology"></div>
+        <p id="about" hidden></p>
+        <div id="list"></div>
+        <p class="fine">Records are grouped by agency here, and each agency is placed at its town's center (GeoNames, CC BY 4.0). Your exact location isn't sent to frunk.store.</p>
+      </section>
+      <section id="detail" hidden></section>
+    </div>
+    <footer>Records: Atlas of Surveillance by EFF and the University of Nevada, Reno (CC BY 4.0)<span id="asOf"></span>. Map: OpenFreeMap, OpenMapTiles, OpenStreetMap.</footer>
+  </aside>
+</div>
+<script type="module" src="policetech.js"></script>
+<script src="/sw-register.js"></script>
+</body>
+</html>
