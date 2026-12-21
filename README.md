@@ -143,6 +143,42 @@ screenshot, if it has one) and committed. Rerun it after adding an app or
 changing one's name, tagline or icon; the e2e check fails for an app without
 its picture. `hub/og/frunk.jpg` is the site's own.
 
+## Phone controller
+
+Any phone becomes a gamepad for the car, with no app to install: tap Phone
+controller on the hub, scan the QR code (or open frunk.store/pad and type
+the 6-digit code), and the phone shows a controller. Up to four phones, one
+player each. It works on every car whose browser has WebRTC, Intel or AMD,
+unlike the Tesla app's own controller (Ryzen cars and Tesla Arcade only).
+
+- `hub/pad/` is the phone's page: `pad.js` draws the controls (stick or
+  D-pad layout; the car suggests one per app) and `link.js` holds the
+  connection.
+- `hub/padlink.js` is the car's side, in the hub page, so the connection
+  stays up while apps open and close in its frame. It turns each phone into
+  a gamepad for the hub's own controller navigation and posts the phones'
+  state into the open app.
+- `apps/_shared/phonepad.js`, loaded first by every app page, makes those
+  states real-looking gamepads: `navigator.getGamepads()` lists one per
+  phone with the standard layout, and `gamepadconnected` fires, so games
+  read them like any controller without changes. A page passes them on to
+  its own frames (TIC-80, Billiards). Rumble goes back to the phone.
+- `apps/api/pad.js` only passes each phone's WebRTC offer and the car's
+  answer along, through Redis lists; the buttons then go straight from phone
+  to car over a data channel (18 bytes per change, no resends, out of order
+  dropped). The car looks for new phones only while the sheet is open, a
+  minute after, and while a phone it knows has dropped.
+- A car and a phone both on mobile data usually can't reach each other
+  directly, so production needs a TURN relay: set `CF_TURN_KEY_ID` and
+  `CF_TURN_KEY_API_TOKEN` (Cloudflare Realtime TURN; 1,000 GB a month free)
+  or `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` on the frunk-apps
+  project. Without one, only some networks connect.
+- The car saves a summary of each phone's session (car and phone browsers,
+  how they connected, round trip times, lost messages, apps used).
+  `npm run pad:reports` lists the latest from production, to read a car test.
+- `npm run test:pad` checks the whole round trip in Chrome with a car page
+  and phone pages, Freedoom included.
+
 ## Memberships
 
 Most apps are free. Twenty-three come with a monthly plan, Basic ($10) or Full
@@ -1428,6 +1464,8 @@ npm run build:md                        # clownmdemu for Retro Console (needs Do
 npm run build:og                        # link preview pictures in hub/og/ (needs Chrome); output is committed, rerun after adding or renaming an app
 npm run dev                             # hub on localhost:5173, apps on 127.0.0.1:5174
 npm run test:e2e                        # checks against the dev server
+npm run test:pad                        # phone controller round trip, on its own dev server (ports 5273/5274)
+npm run pad:reports                     # phone controller session summaries from production (pulls the Redis keys once)
 node tools/e2e.mjs https://frunk.store  # checks against production
 
 # deploy (each folder is linked to its own Vercel project)

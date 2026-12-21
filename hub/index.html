@@ -69,6 +69,10 @@
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/></svg>
       <span data-i18n="membership">Membership</span><b hidden></b>
     </button>
+    <button id="padBtn" class="ghost pad-btn" type="button" aria-haspopup="dialog" aria-controls="padSheet" aria-label="Phone controller" data-i18n-label="padBtn" hidden>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18" cy="13.5" r=".6" fill="currentColor"/></svg>
+      <span data-i18n="padBtn">Phone controller</span><b id="padCount" class="pad-count" hidden></b>
+    </button>
     <div class="lang">
       <button id="langBtn" class="ghost lang-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="langMenu" aria-label="Language" data-i18n-label="language">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -97,6 +101,13 @@
     <div id="featuredTrack" class="featured-track"><div class="skeleton featured-skeleton"></div></div>
     <div id="featuredDots" class="featured-dots" aria-hidden="true"></div>
   </section>
+  <!-- Phone controller, new: shown until a phone has connected or it's closed -->
+  <div id="padPromo" class="pad-promo" hidden>
+    <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18" cy="13.5" r=".6" fill="currentColor"/></svg>
+    <p><b data-i18n="padPromoTitle">New: your phone is the controller</b> <span data-i18n="padPromo">On every Tesla, no app to install. Up to 4 players.</span></p>
+    <button id="padPromoGo" class="pad-promo-go" type="button" data-i18n="padPromoGo">Connect a phone</button>
+    <button id="padPromoHide" class="pad-promo-hide" type="button" aria-label="Hide" data-i18n-label="padPromoHide">×</button>
+  </div>
   <h1 data-i18n="title">Apps for your car's browser</h1>
   <nav id="recent" class="recent" aria-label="Recently used" data-i18n-label="recentLabel" hidden></nav>
   <div id="toolbar" class="toolbar" hidden>
@@ -279,6 +290,28 @@
   </div>
   <button id="home" class="home" aria-label="Back to apps" data-i18n-label="homeLabel" data-i18n="home">‹ Apps</button>
 </div>
+
+<!-- Phone controller: a phone scans the code and becomes a gamepad (padlink.js) -->
+<div id="padSheet" class="pad-sheet" role="dialog" aria-modal="true" aria-labelledby="padTitle" hidden>
+  <div class="pad-card">
+    <div class="pad-head">
+      <h2 id="padTitle" data-i18n="padTitle">Phone controller</h2>
+      <button id="padClose" class="ghost" type="button" data-i18n="padDone">Done</button>
+    </div>
+    <div class="pad-body">
+      <div id="padQr" class="pad-qr"></div>
+      <div class="pad-info">
+        <p class="pad-how" data-i18n="padHow">Scan the code with your phone’s camera, or open frunk.store/pad on the phone and type:</p>
+        <p id="padCode" class="pad-code">––– –––</p>
+        <p id="padStatus" class="pad-status" role="status"></p>
+        <ul id="padList" class="pad-list"></ul>
+        <p id="padEmpty" class="pad-empty" data-i18n="padEmpty">No phones yet.</p>
+        <p class="pad-note" data-i18n="padNote">Up to 4 phones, one player each. Any game that takes a controller takes a phone.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<p id="padToast" class="pad-toast" role="status" hidden></p>
 
 <script type="module" src="/hub.js"></script>
 <!-- Vercel Web Analytics: cookieless page view counts -->

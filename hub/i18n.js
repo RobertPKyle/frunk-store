@@ -53,4 +53,12 @@ export const EN_UI = {
   featuredKicker: 'Featured',
   featuredPlay: 'Play',
   featuredOpen: 'Open',
+  padGetting: 'Getting a code…',
+  padError: 'Could not get a code. Check the connection and try again.',
+  padNoRtc: 'This browser can’t make the direct connection a phone controller needs.',
+  padPlayer: 'Player {n}',
+  padAway: 'Reconnecting…',
+  padRemove: 'Remove',
+  padJoined: 'Player {n} phone connected',
+  padLeft: 'Player {n} phone left',
 };

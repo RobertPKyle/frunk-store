@@ -504,3 +504,51 @@ body {
     radial-gradient(900px 560px at 50% -100px, rgba(255, 181, 71, .09), rgba(255, 181, 71, .035) 50%, transparent) top / 100% 560px no-repeat,
     var(--bg);
 }
+
+/* Phone controller: header button, pairing sheet, and the note when a phone
+   comes or goes (shown over apps too, so above the runner) */
+.pad-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; }
+.pad-btn svg { flex: none; color: var(--accent); }
+.pad-count { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--accent); color: #1a1205; font-size: 14px; line-height: 22px; text-align: center; }
+.pad-sheet { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(5, 6, 8, .72); }
+.pad-sheet[hidden] { display: none; }
+.pad-card { width: min(720px, 100%); max-height: 100%; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 22px 20px; box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+.pad-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.pad-head h2 { margin: 0; font: 700 22px/1.2 "Unbounded", system-ui, sans-serif; letter-spacing: -0.02em; }
+.pad-body { display: flex; gap: 22px; align-items: flex-start; }
+.pad-qr { flex: none; width: 216px; height: 216px; padding: 8px; border-radius: 14px; background: #fff; }
+.pad-qr a, .pad-qr img, .pad-qr canvas { display: block; width: 200px; height: 200px; }
+.pad-info { flex: 1; min-width: 0; }
+.pad-how { margin: 0; color: var(--muted); }
+.pad-code { margin: 6px 0 4px; font: 700 40px/1.1 "Unbounded", system-ui, sans-serif; letter-spacing: .04em; color: var(--accent); }
+.pad-status { margin: 0; min-height: 1.45em; color: var(--muted); }
+.pad-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.pad-list li { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.pad-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--pad-color); }
+.pad-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-who b { color: var(--pad-color); }
+.pad-rtt { flex: none; color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.pad-remove { min-height: 40px; padding: 6px 12px; font-size: 15px; }
+.pad-empty { margin: 8px 0 0; color: var(--muted); }
+.pad-note { margin: 12px 0 0; font-size: 15px; color: var(--muted); }
+.pad-toast {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 40; margin: 0; pointer-events: none;
+  padding: 8px 16px 8px 34px; border-radius: 12px; background: rgba(20, 22, 27, .94); border: 1px solid rgba(255, 255, 255, .14);
+}
+.pad-toast::before { content: ""; position: absolute; left: 14px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--pad-color, var(--accent)); }
+.pad-toast[hidden] { display: none; }
+/* the header's buttons fit one row on the car's screen only with the label left out */
+@media (max-width: 900px) { .pad-btn span { display: none; } }
+@media (max-width: 640px) { .pad-body { flex-direction: column; align-items: center; } }
+.pad-promo {
+  display: flex; align-items: center; gap: 14px; margin: 0 0 16px; padding: 12px 12px 12px 16px;
+  border-radius: var(--radius); border: 1px solid rgba(255, 181, 71, .35);
+  background: linear-gradient(100deg, rgba(255, 181, 71, .14), rgba(255, 181, 71, .03) 60%), var(--card);
+}
+.pad-promo[hidden] { display: none; }
+.pad-promo svg { flex: none; color: var(--accent); }
+.pad-promo p { flex: 1; margin: 0; color: var(--muted); }
+.pad-promo b { color: var(--text); font-weight: 600; }
+.pad-promo-go { flex: none; min-height: 48px; padding: 10px 18px; border: 0; border-radius: 12px; background: var(--accent); color: #1a1205; font-weight: 600; }
+.pad-promo-hide { flex: none; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font-size: 26px; line-height: 1; }
+.pad-promo-hide:active, .pad-promo-go:active { filter: brightness(.9); }

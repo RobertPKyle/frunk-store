@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- user-scalable=no for Android; iOS ignores it, so pad.js also blocks
+     pinch, and touch-action stops double-tap zoom -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Phone controller · frunk.store</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/pad/pad.css">
+<script type="module" src="/pad/pad.js"></script>
+</head>
+<body class="mode-join">
+
+<!-- Join: the code comes from the QR link's hash, or is typed here -->
+<main id="join" class="join">
+  <div class="join-card">
+    <div class="brand">
+      <img src="/brand/frunk-mark-on-dark.svg" alt="" width="34" height="34">
+      <span>frunk<span class="tld">.store</span></span>
+    </div>
+    <h1>
+      <svg class="title-icon" viewBox="0 0 48 32" width="40" height="27" aria-hidden="true"><path d="M14 3h20c6.6 0 11 4.5 12 11l1.6 9.7c.7 4.4-2.6 8.3-7 8.3-2.4 0-4.6-1.2-5.9-3.2L32 25H16l-2.7 3.8A7.1 7.1 0 0 1 7.4 32c-4.4 0-7.7-3.9-7-8.3L2 14C3 7.5 7.4 3 14 3Z" fill="currentColor" opacity=".16"/><path d="M11 12v7M7.5 15.5h7" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="35" cy="12.5" r="2.2" fill="currentColor"/><circle cx="39.5" cy="17" r="2.2" fill="currentColor"/><circle cx="30.5" cy="17" r="2.2" fill="currentColor"/><circle cx="35" cy="21.5" r="2.2" fill="currentColor"/></svg>
+      <span data-t="title">Phone controller</span>
+    </h1>
+    <form id="join-form" class="join-form" autocomplete="off" novalidate>
+      <label for="code" class="sr" data-t="code">Code</label>
+      <input id="code" class="code" type="text" inputmode="numeric" pattern="[0-9 ]*" autocomplete="off" enterkeyhint="go" maxlength="7" placeholder="123 456" spellcheck="false">
+      <button id="connect" class="primary" type="submit" disabled>
+        <span class="spin" aria-hidden="true"></span>
+        <span id="connect-label" data-t="connect">Connect</span>
+      </button>
+    </form>
+    <p id="join-error" class="join-error" role="alert" hidden></p>
+    <p class="howto" data-t="howto">On the car, open frunk.store and tap Phone controller. Scan the code or type it here.</p>
+  </div>
+</main>
+
+<!-- Controller: both layouts are in the page; pad.js shows one -->
+<section id="pad" class="pad" hidden>
+  <div class="hud">
+    <button id="home" class="ui round home" type="button" aria-label="Apps" data-t-aria="apps">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span class="sure" data-t="sure">Sure?</span>
+    </button>
+    <div class="status" id="status">
+      <span class="dot"></span>
+      <b id="st-player">P1</b>
+      <span id="st-app" class="st-app" hidden></span>
+      <span id="st-rtt" class="st-rtt" hidden></span>
+    </div>
+    <button id="more" class="ui round" type="button" aria-label="Menu" data-t-aria="menu">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>
+    </button>
+  </div>
+
+  <!-- Twin sticks, Xbox style. data-btn is the bit in the standard gamepad
+       mapping; a stick zone's data-stick is its first axis. -->
+  <div class="controls" data-layout="stick">
+    <div class="zone ls" data-stick="0" data-r="60"><div class="stick"><div class="knob"></div></div></div>
+    <div class="zone rs" data-stick="2" data-r="44"><div class="stick"><div class="knob"></div></div></div>
+    <div class="btn shoulder lt corner-l" data-btn="6">LT</div>
+    <div class="btn shoulder lb" data-btn="4">LB</div>
+    <div class="btn shoulder rb" data-btn="5">RB</div>
+    <div class="btn shoulder rt corner-r" data-btn="7">RT</div>
+    <div class="mid">
+      <div class="btn small" data-btn="8" aria-label="View">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3.5" y="4.5" width="11" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="9.5" y="10.5" width="11" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+      </div>
+      <div class="btn small" data-btn="9" aria-label="Menu">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+    </div>
+    <div class="face diamond">
+      <div class="btn fb y" data-btn="3">Y</div>
+      <div class="btn fb x" data-btn="2">X</div>
+      <div class="btn fb b" data-btn="1">B</div>
+      <div class="btn fb a" data-btn="0">A</div>
+    </div>
+  </div>
+
+  <!-- Retro: D-pad and two big buttons, for console and DOS games -->
+  <div class="controls" data-layout="dpad" hidden>
+    <div class="zone dz" data-dpad>
+      <svg class="dpad" viewBox="0 0 300 300" aria-hidden="true">
+        <defs><clipPath id="dp-clip"><path id="dp-shape" d="M100 26Q100 6 120 6H180Q200 6 200 26V100H274Q294 100 294 120V180Q294 200 274 200H200V274Q200 294 180 294H120Q100 294 100 274V200H26Q6 200 6 180V120Q6 100 26 100H100Z"/></clipPath></defs>
+        <use href="#dp-shape" class="dp-base"/>
+        <g clip-path="url(#dp-clip)">
+          <g class="arm" data-arm="12"><rect x="100" y="0" width="100" height="100"/><path d="M150 30l18 24h-36Z"/></g>
+          <g class="arm" data-arm="13"><rect x="100" y="200" width="100" height="100"/><path d="M150 270l18-24h-36Z"/></g>
+          <g class="arm" data-arm="14"><rect x="0" y="100" width="100" height="100"/><path d="M30 150l24-18v36Z"/></g>
+          <g class="arm" data-arm="15"><rect x="200" y="100" width="100" height="100"/><path d="M270 150l-24-18v36Z"/></g>
+        </g>
+        <use href="#dp-shape" class="dp-edge"/>
+        <circle cx="150" cy="150" r="20" class="dp-hub"/>
+      </svg>
+    </div>
+    <div class="btn shoulder wide lb corner-l" data-btn="4">LB</div>
+    <div class="btn shoulder wide rb corner-r" data-btn="5">RB</div>
+    <div class="mid retro-mid">
+      <div class="btn pill" data-btn="8">SELECT</div>
+      <div class="btn pill" data-btn="9">START</div>
+    </div>
+    <div class="face retro">
+      <div class="btn fb x sm" data-btn="2">X</div>
+      <div class="btn fb y sm" data-btn="3">Y</div>
+      <div class="btn fb a big" data-btn="0">A</div>
+      <div class="btn fb b big" data-btn="1">B</div>
+    </div>
+  </div>
+
+  <div id="reconnect" class="reconnect" hidden><span class="spin" aria-hidden="true"></span><span data-t="reconnecting">Reconnecting…</span></div>
+</section>
+
+<!-- Shown over the controller while the phone is upright -->
+<div id="rotate" class="rotate">
+  <svg viewBox="0 0 96 96" width="104" height="104" aria-hidden="true">
+    <path d="M20 30a34 34 0 0 1 22-15" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" opacity=".45"/>
+    <path d="M36 9.5l6.5 5.5-5.5 6.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity=".45"/>
+    <g class="rot-phone">
+      <rect x="33" y="24" width="30" height="52" rx="7" fill="none" stroke="currentColor" stroke-width="3.5"/>
+      <path d="M44 30h8" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    </g>
+  </svg>
+  <p data-t="rotate">Turn your phone sideways</p>
+  <span class="rotate-player"><span class="dot"></span><span id="rotate-player">Player 1</span></span>
+</div>
+
+<!-- Settings sheet from the ⋯ button -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title" data-t="settings">Controller</h2>
+      <span class="sheet-player"><span class="dot"></span><span id="sheet-player">Player 1</span></span>
+      <button id="sheet-close" class="ui round" type="button" aria-label="Close" data-t-aria="close">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="row">
+      <span data-t="layout">Layout</span>
+      <div class="seg" role="radiogroup" aria-label="Layout" data-t-aria="layout">
+        <button type="button" role="radio" data-set-layout="stick" aria-checked="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>
+          <span data-t="stick">Stick</span>
+        </button>
+        <button type="button" role="radio" data-set-layout="dpad" aria-checked="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 3.5h6v5.5h5.5v6H15v5.5H9V15H3.5V9H9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          <span data-t="dpad">D-pad</span>
+        </button>
+      </div>
+    </div>
+    <div class="row" id="vib-row">
+      <span data-t="vibration">Vibration</span>
+      <button id="vib" class="switch" type="button" role="switch" aria-checked="true" aria-label="Vibration" data-t-aria="vibration"><span></span></button>
+    </div>
+    <button id="disconnect" class="danger" type="button" data-t="disconnect">Disconnect</button>
+  </div>
+</div>
+
+</body>
+</html>

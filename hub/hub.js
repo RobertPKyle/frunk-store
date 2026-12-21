@@ -4,6 +4,7 @@
 
 import { LANGS, EN_UI } from './i18n.js';
 import { startTokens, tokensLangChanged } from './tokens.js';
+import { initPad, padApp, padSheetOpen } from './padlink.js';
 
 const grid = document.getElementById('grid');
 const partnersBox = document.getElementById('partners');
@@ -565,11 +566,13 @@ function openApp(id, { push }) {
   // an app that has its own translations is told the hub's language
   frame.src = appsOrigin + app.path + (app.langs?.includes(lang) ? `#lang=${lang}` : '');
   runner.hidden = false;
+  padApp(app);
   document.title = `${appName(app)} · frunk.store`;
 }
 
 function closeApp() {
   runner.hidden = true;
+  padApp(null);
   document.title = HOME_TITLE;
   clearTimeout(slowTimer);
   stayAwake(false);
@@ -716,6 +719,9 @@ function pollPads() {
   if (!runner.hidden || document.hidden) { padDir = null; setTimeout(pollPads, 500); return; }
   requestAnimationFrame(pollPads);
   if (!langMenu.hidden) { padDir = null; return; }
+  // the phone controller's sheet sits over the list: nothing behind it moves
+  // or opens, and a button still held when it closes doesn't count as a press
+  if (padSheetOpen()) { padDir = null; padA = padY = true; return; }
   // The car lists a controller twice, raw and as a "Tesla Virtual Gamepad"
   // with the standard layout: read the standard one. Its A and B are
   // swapped from the usual numbering there, so either face button opens.
@@ -830,6 +836,15 @@ async function init() {
   removeEventListener('online', init);
   appsOrigin = resolveAppsOrigin(catalog.appsOrigin);
   startTokens(appsOrigin, () => lang, store);
+  initPad({
+    appsOrigin: () => appsOrigin,
+    frame: () => frame,
+    lang: () => lang,
+    t: (key, vars = {}) => Object.entries(vars).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, v), t(key)),
+    appName,
+    // a phone's Apps button: back to the list, as the car's own Apps button does
+    onHome: () => { if (!runner.hidden) document.getElementById('home').click(); },
+  });
   renderPartners();
   renderFeatured();
   renderRecent();

@@ -1,0 +1,197 @@
+// The phone's side of the phone controller: joins the car's room with its
+// 6-digit code, connects to the car over WebRTC, and sends the controls' state
+// to it. pad.js draws the controls and calls send() on each change.
+//
+// The phone makes the offer and the car answers, through /api/pad. After that
+// nothing goes through a server, unless the two can only reach each other
+// through a TURN relay. If the connection drops (a weak signal, the car's
+// page reloaded), the phone offers again, waiting longer each time, for up to
+// 10 minutes.
+//
+// Two data channels: "pad" for the controls, which neither resends nor keeps
+// order (a late state is worse than a lost one), and "ctl", ordinary JSON
+// messages both ways:
+//   car -> phone: hello { slot, color, app, layout }, ping { id }, rtt { ms }, rumble { ms, strong, weak }, kick
+//   phone -> car: hello { name, ua }, pong { id }, home, bye
+
+import { api, encode, gathered, iceConfig, rid } from '../padwire.js';
+
+const BACKOFF = [1000, 2000, 4000, 8000, 15000];
+const GIVE_UP = 10 * 60e3;     // ms of failed tries before it stops
+const ANSWER_WAIT = 20000;     // ms for the car to answer one offer
+const POLL = 700;              // ms between looks for the answer
+const HOT = 50;                // ms between sends while the controls move
+const IDLE = 250;              // ms between sends while they're still
+const SETTLE = 500;            // ms after a change that it keeps sending fast, so a lost release can't stick
+
+export function deviceName() {
+  const ua = navigator.userAgent;
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  const m = ua.match(/Android [\d.]+; ([^;)]+?)(?: Build|\))/);
+  if (m && !/^(K|wv)$/.test(m[1].trim())) return m[1].trim().slice(0, 40);
+  return /Android/.test(ua) ? 'Android phone' : 'Phone';
+}
+
+export function connectPad(code, cb = {}) {
+  const status = (s, info = {}) => { try { cb.onStatus?.(s, info); } catch (e) { console.error(e); } };
+  const link = { send() {}, home() {}, close() {} };
+  if (!('RTCPeerConnection' in window)) { setTimeout(() => status('failed', { reason: 'nortc' })); return link; }
+
+  // the same phone keeps its id for the tab's life, so the car gives it back its player number
+  let id = sessionStorage.getItem('pad.id');
+  if (!id) { id = rid(18); sessionStorage.setItem('pad.id', id); }
+
+  let pc = null, padCh = null, ctl = null, from = 0, alive = true, connected = false, ever = false;
+  let tries = 0, failingSince = 0, retryTimer = 0, gen = 0, ice = null;
+  let state = { buttons: 0, axes: [0, 0, 0, 0], lt: 0, rt: 0 }, seq = 0, lastSent = 0, hotUntil = 0;
+
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+
+  function teardown() {
+    connected = false;
+    gen++;
+    try { pc?.close(); } catch {}
+    pc = padCh = ctl = null;
+  }
+
+  function retry() {
+    if (!alive) return;
+    teardown();
+    failingSince ||= Date.now();
+    if (Date.now() - failingSince > GIVE_UP) { alive = false; status('failed', { reason: 'network' }); return; }
+    status(ever ? 'reconnecting' : 'joining');
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(attempt, BACKOFF[Math.min(tries++, BACKOFF.length - 1)]);
+  }
+
+  async function attempt() {
+    if (!alive) return;
+    clearTimeout(retryTimer);
+    teardown();
+    const mine = gen;
+    status(ever ? 'reconnecting' : 'joining');
+    ice ??= await iceConfig();
+    if (mine !== gen || !alive) return;
+
+    const peer = pc = new RTCPeerConnection({ iceServers: ice.iceServers });
+    padCh = peer.createDataChannel('pad', { ordered: false, maxRetransmits: 0 });
+    padCh.binaryType = 'arraybuffer';
+    ctl = peer.createDataChannel('ctl');
+    const ch = ctl;
+    ch.onopen = () => {
+      if (mine !== gen) return;
+      connected = ever = true;
+      tries = 0;
+      failingSince = 0;
+      status('connected');
+      ch.send(JSON.stringify({ t: 'hello', name: deviceName(), ua: navigator.userAgent.slice(0, 200) }));
+      push(true);
+    };
+    ch.onclose = () => { if (mine === gen && alive) retry(); };
+    ch.onmessage = e => { if (mine === gen) onCtl(e.data); };
+    let dropTimer = 0;
+    peer.onconnectionstatechange = () => {
+      if (mine !== gen) return;
+      const s = peer.connectionState;
+      clearTimeout(dropTimer);
+      if (s === 'failed' || s === 'closed') retry();
+      // "disconnected" can come back on its own within a few seconds
+      else if (s === 'disconnected') dropTimer = setTimeout(() => { if (mine === gen && peer.connectionState !== 'connected') retry(); }, 4000);
+    };
+
+    const n = rid(8);
+    try {
+      await peer.setLocalDescription(await peer.createOffer());
+      await gathered(peer);
+      if (mine !== gen) return;
+      await api('send', { room: code, to: 'car' }, { type: 'offer', id, n, sdp: peer.localDescription.sdp, name: deviceName(), ua: navigator.userAgent.slice(0, 200) });
+    } catch (e) {
+      if (mine !== gen) return;
+      if (e.status === 404) { alive = false; teardown(); status('failed', { reason: 'expired' }); return; }
+      retry();
+      return;
+    }
+
+    // wait for the car's answer to this offer
+    const end = Date.now() + ANSWER_WAIT;
+    while (mine === gen && alive && Date.now() < end) {
+      await wait(POLL);
+      if (mine !== gen || !alive) return;
+      let got;
+      try { got = await api('recv', { room: code, as: id, from }); } catch { continue; }
+      from = got.next;
+      for (const m of got.msgs) {
+        if (m.type === 'full') { alive = false; teardown(); status('failed', { reason: 'full' }); return; }
+        if (m.type === 'kick') { alive = false; teardown(); status('closed', { reason: 'kicked' }); return; }
+        if (m.type === 'answer' && m.n === n && typeof m.sdp === 'string') {
+          try { await peer.setRemoteDescription({ type: 'answer', sdp: m.sdp }); } catch { retry(); return; }
+          // the channels opening (or the connection failing) takes it from
+          // here; one that hangs halfway counts as failed
+          setTimeout(() => { if (mine === gen && alive && !connected) retry(); }, 20000);
+          return;
+        }
+      }
+    }
+    if (mine === gen && alive) retry();
+  }
+
+  function onCtl(text) {
+    let m;
+    try { m = JSON.parse(text); } catch { return; }
+    if (m.t === 'ping') ctl?.send(JSON.stringify({ t: 'pong', id: m.id }));
+    else if (m.t === 'hello') cb.onHello?.({ slot: m.slot | 0, color: String(m.color || ''), app: m.app ?? null, layout: m.layout === 'dpad' ? 'dpad' : 'stick' });
+    else if (m.t === 'rtt') cb.onRtt?.(Math.round(+m.ms));
+    else if (m.t === 'rumble') cb.onRumble?.({ ms: Math.min(+m.ms || 0, 2000), strong: +m.strong || 0, weak: +m.weak || 0 });
+    else if (m.t === 'kick') { alive = false; teardown(); status('closed', { reason: 'kicked' }); }
+  }
+
+  // ---------- the controls ----------
+
+  const still = () => !state.buttons && !state.lt && !state.rt && state.axes.every(v => Math.abs(v) < 0.01);
+
+  function push(force) {
+    if (!connected || padCh?.readyState !== 'open') return;
+    const now = performance.now();
+    const fast = now < hotUntil || !still();
+    if (!force && now - lastSent < (fast ? HOT : IDLE) - 5) return;
+    if (padCh.bufferedAmount > 1024) return;   // the link is backed up: skip, the next one carries the same state
+    padCh.send(encode(seq++, state));
+    lastSent = now;
+  }
+  const ticker = setInterval(() => push(false), HOT);
+
+  link.send = s => {
+    const next = {
+      buttons: s.buttons >>> 0,
+      axes: [0, 1, 2, 3].map(i => +s.axes?.[i] || 0),
+      lt: +s.lt || 0, rt: +s.rt || 0,
+    };
+    if (next.buttons === state.buttons && next.lt === state.lt && next.rt === state.rt && next.axes.every((v, i) => v === state.axes[i])) return;
+    state = next;
+    hotUntil = performance.now() + SETTLE;
+    push(true);
+  };
+  link.home = () => { try { ctl?.send(JSON.stringify({ t: 'home' })); } catch {} };
+  link.close = () => {
+    if (!alive) return;
+    alive = false;
+    clearTimeout(retryTimer);
+    clearInterval(ticker);
+    try { ctl?.send(JSON.stringify({ t: 'bye' })); } catch {}
+    const old = pc;
+    pc = padCh = ctl = null;
+    connected = false;
+    gen++;
+    setTimeout(() => { try { old?.close(); } catch {} }, 200);
+    status('closed', { reason: 'left' });
+  };
+
+  // a phone back from its lock screen tries again at once
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && alive && !connected && ever) { tries = 0; attempt(); }
+  });
+
+  attempt();
+  return link;
+}

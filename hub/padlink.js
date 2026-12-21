@@ -1,0 +1,507 @@
+// The car's side of the phone controller. The hub page holds the connection
+// to each phone, so it stays up while apps open and close in the hub's frame.
+// Each phone's buttons and sticks become a gamepad in the hub (for its own
+// controller navigation) and in the open app, through the app's copy of
+// apps/_shared/phonepad.js, which this posts them to.
+//
+// A room is opened the first time someone taps Phone controller, and kept
+// (with its code) while the hub is used, so phones can come back after the
+// car's page reloads. The car looks for phones' offers on /api/pad only while
+// the sheet is open, for a minute after, and while a phone it knows has
+// dropped; once every phone is connected, nothing goes through the server.
+//
+// The car also saves a short summary of each phone's session on /api/pad
+// (browser, how the two sides reached each other, round trip times), so a
+// test in the car can be read afterwards with tools/pad-reports.mjs.
+
+import { COLORS, api, decode, gathered, iceConfig } from './padwire.js';
+
+const SLOTS = 4;
+const POLL_OPEN = 1500;        // ms between looks for phones while the sheet is open
+const POLL_AWAY = 2500;        // the same for a minute after, and while a phone is away
+const AFTER_SHEET = 60e3;      // ms it keeps looking after the sheet closes
+const GRACE = 60e3;            // ms a dropped phone keeps its pad (zeroed) before the pad goes
+const STALE = 1000;            // ms without a message before a phone's controls count as let go
+const KEEP_ROOM = 10 * 60e3;   // ms between keep-alives for the room while phones are connected
+const ROOM_KEY = 'hub.padRoom';
+
+// Apps whose controls are a D-pad and a few buttons: the phone shows a D-pad
+// for them. Every other app gets the analog stick layout.
+const DPAD = new Set(['retro', 'arcade', 'tic80', 'keen1', 'keen4', 'cosmo', 'duke2', 'hocus', 'critter', 'roguerogue', 'sopwith', 'rocks', 'supertux', 'ascii', 'puzzles', 'mahjong', 'solitaire', 'cards', 'chess', 'stockfish', 'pinball', 'text', 'adventure', 'wagon', 'city', 'openttd', 'fheroes2']);
+
+const $ = id => document.getElementById(id);
+const now = () => performance.now();
+
+let opts = null;               // from initPad
+let room = null;               // { room, token, from, at }
+let ice = null;
+let pollTimer = 0, keepTimer = 0, polling = false, pollUntil = 0, sheetOpen = false;
+let appInfo = { name: null, layout: 'stick', id: null };
+const peers = new Map();       // phone id -> peer
+const slotOf = new Map();      // phone id -> the slot it had, so it gets it back
+let shim = null;               // the hub's own copy of phonepad.js, once loaded
+let reportedNoRtc = false;
+let toastTimer = 0;
+let promoSeen = () => {};
+
+// ---------- rooms ----------
+
+function saveRoom() {
+  try { room ? localStorage.setItem(ROOM_KEY, JSON.stringify({ ...room, at: Date.now() })) : localStorage.removeItem(ROOM_KEY); } catch {}
+}
+function storedRoom() {
+  try {
+    const r = JSON.parse(localStorage.getItem(ROOM_KEY));
+    if (r && /^\d{6}$/.test(r.room) && r.token && Date.now() - r.at < 25 * 60e3) return r;
+  } catch {}
+  return null;
+}
+
+// The room this car has, or a new one
+async function ensureRoom() {
+  if (room) return room;
+  const kept = storedRoom();
+  if (kept) {
+    try { await api('resume', { room: kept.room, token: kept.token }); room = kept; saveRoom(); return room; } catch (e) { if (e.status !== 404) throw e; }
+  }
+  const got = await api('open');
+  room = { room: got.room, token: got.token, from: 0 };
+  saveRoom();
+  return room;
+}
+
+function forgetRoom() {
+  room = null;
+  saveRoom();
+  clearTimeout(pollTimer);
+  clearTimeout(keepTimer);
+}
+
+// ---------- looking for phones ----------
+
+const anyAway = () => [...peers.values()].some(p => !p.open && now() - p.lostAt < GRACE);
+
+function schedule() {
+  clearTimeout(pollTimer);
+  if (!room) return;
+  const wait = sheetOpen ? POLL_OPEN : (Date.now() < pollUntil || anyAway()) ? POLL_AWAY : 0;
+  if (wait) pollTimer = setTimeout(poll, wait);
+  keepRoom();
+}
+
+// While phones are connected and nothing is polling, the room is kept alive
+// now and then, so a phone that drops later can still find it
+function keepRoom() {
+  clearTimeout(keepTimer);
+  if (!room || !peers.size) return;
+  keepTimer = setTimeout(async () => {
+    if (!room) return;
+    try { await api('resume', { room: room.room, token: room.token }); saveRoom(); } catch (e) { if (e.status === 404) forgetRoom(); }
+    keepRoom();
+  }, KEEP_ROOM);
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if (!room || polling) return;
+  polling = true;
+  const r = room;
+  try {
+    const got = await api('recv', { room: r.room, as: 'car', token: r.token, from: r.from || 0 });
+    if (room !== r) return;
+    r.from = got.next;
+    saveRoom();
+    for (const m of got.msgs) if (m?.type === 'offer') answer(m).catch(e => console.warn('pad: answer failed', e));
+  } catch (e) {
+    if (e.status === 404 && room === r) {
+      // the room expired: a sheet that's open shows a new code
+      forgetRoom();
+      if (sheetOpen) showCode();
+      return;
+    }
+  } finally {
+    polling = false;
+  }
+  schedule();
+}
+
+// ---------- phones ----------
+
+function freeSlot(id) {
+  const used = new Set([...peers.values()].filter(p => p.id !== id).map(p => p.slot));
+  const had = slotOf.get(id);
+  if (had != null && !used.has(had)) return had;
+  for (let s = 0; s < SLOTS; s++) if (!used.has(s)) return s;
+  return -1;
+}
+
+async function answer(m) {
+  if (typeof m.id !== 'string' || !/^[\w-]{16,40}$/.test(m.id) || typeof m.sdp !== 'string') return;
+  const old = peers.get(m.id);
+  if (old) closePeer(old, false);
+  const slot = freeSlot(m.id);
+  if (slot < 0) { await api('send', { room: room.room, to: m.id, token: room.token }, { type: 'full' }).catch(() => {}); return; }
+  ice ??= await iceConfig();
+
+  const p = {
+    id: m.id, slot, name: String(m.name || '').slice(0, 40) || 'Phone', ua: String(m.ua || '').slice(0, 200),
+    pc: new RTCPeerConnection({ iceServers: ice.iceServers }), ctl: null, open: false,
+    // a phone coming back keeps its pad (let go) while it reconnects
+    state: old ? { b: 0, a: [0, 0, 0, 0], lt: 0, rt: 0 } : null, seq: null, last: 0,
+    lostAt: old ? (old.open ? now() : old.lostAt) : now(), offerAt: now(), connectedAt: 0,
+    rtts: [], got: 0, missed: 0, pings: new Map(), pingN: 0, report: `${room.room}-${m.id.slice(0, 8)}-${Date.now().toString(36)}`,
+    apps: new Set(appInfo.id ? [appInfo.id] : []), lastRumble: 0, timers: [],
+  };
+  peers.set(m.id, p);
+  slotOf.set(m.id, slot);
+  ensureShim();
+
+  p.pc.ondatachannel = ({ channel }) => {
+    if (channel.label === 'pad') {
+      channel.binaryType = 'arraybuffer';
+      channel.onmessage = e => onPad(p, e.data);
+    } else if (channel.label === 'ctl') {
+      p.ctl = channel;
+      channel.onopen = () => onOpen(p);
+      channel.onmessage = e => onCtl(p, e.data);
+      channel.onclose = () => onLost(p);
+    }
+  };
+  p.pc.onconnectionstatechange = () => {
+    const s = p.pc.connectionState;
+    if (s === 'failed' || s === 'closed') onLost(p, s === 'failed');
+    else if (s === 'disconnected') release(p);
+  };
+
+  await p.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+  await p.pc.setLocalDescription(await p.pc.createAnswer());
+  await gathered(p.pc);
+  if (peers.get(m.id) !== p || !room) return;
+  await api('send', { room: room.room, to: m.id, token: room.token }, { type: 'answer', n: m.n, sdp: p.pc.localDescription.sdp });
+  // one that never connects is reported and dropped
+  p.timers.push(setTimeout(() => { if (!p.open && peers.get(p.id) === p) { report(p, 'failed'); closePeer(p, true); } }, 30000));
+}
+
+function onOpen(p) {
+  if (peers.get(p.id) !== p) return;
+  const first = !p.connectedAt;
+  p.open = true;
+  p.connectedAt ||= now();
+  p.state = { b: 0, a: [0, 0, 0, 0], lt: 0, rt: 0 };
+  p.last = now();
+  hello(p);
+  push();
+  render();
+  toast(t('padJoined', { n: p.slot + 1 }), p.slot);
+  promoSeen();
+  p.timers.push(setInterval(() => ping(p), 1000));
+  if (first) {
+    p.timers.push(setTimeout(() => report(p, 'connected'), 3000));
+    p.timers.push(setInterval(() => report(p, 'connected'), 60000));
+  }
+  schedule();
+}
+
+function hello(p) {
+  send(p, { t: 'hello', slot: p.slot, color: COLORS[p.slot], app: appInfo.name, layout: appInfo.layout });
+}
+
+function send(p, msg) {
+  if (p.ctl?.readyState === 'open') { try { p.ctl.send(JSON.stringify(msg)); } catch {} }
+}
+
+function ping(p) {
+  if (!p.open) return;
+  const id = ++p.pingN;
+  p.pings.set(id, now());
+  if (p.pings.size > 10) p.pings.delete(p.pings.keys().next().value);
+  send(p, { t: 'ping', id });
+}
+
+function onCtl(p, text) {
+  let m;
+  try { m = JSON.parse(text); } catch { return; }
+  if (m.t === 'pong' && p.pings.has(m.id)) {
+    const rtt = now() - p.pings.get(m.id);
+    p.pings.delete(m.id);
+    p.rtts.push(rtt);
+    if (p.rtts.length > 600) p.rtts.splice(0, 300);
+    send(p, { t: 'rtt', ms: Math.round(rtt) });
+    if (sheetOpen) render();
+  } else if (m.t === 'hello') {
+    p.name = String(m.name || p.name).slice(0, 40);
+    p.ua = String(m.ua || p.ua).slice(0, 200);
+    render();
+  } else if (m.t === 'home') {
+    opts.onHome();
+  } else if (m.t === 'bye') {
+    report(p, 'left');
+    closePeer(p, true);
+  }
+}
+
+function onPad(p, data) {
+  const d = decode(data);
+  if (!d || !p.open) return;
+  if (p.seq != null) {
+    const ahead = (d.seq - p.seq) & 0xffff;
+    if (ahead === 0 || ahead > 0x8000) return;   // late: a newer one is already in
+    p.missed += ahead - 1;
+  }
+  p.seq = d.seq;
+  p.got++;
+  p.last = now();
+  const s = p.state;
+  if (s && s.b === d.b && s.lt === d.lt && s.rt === d.rt && s.a.every((v, i) => v === d.a[i])) return;
+  p.state = { b: d.b, a: d.a, lt: d.lt, rt: d.rt };
+  push();
+}
+
+// Controls let go, as when the phone's messages stop: a button held as the
+// signal dropped mustn't stay held
+function release(p) {
+  if (!p.state || (!p.state.b && !p.state.lt && !p.state.rt && p.state.a.every(v => !v))) return;
+  p.state = { b: 0, a: [0, 0, 0, 0], lt: 0, rt: 0 };
+  push();
+}
+
+function onLost(p, failed = false) {
+  if (peers.get(p.id) !== p) return;
+  if (!p.open) { if (failed) { report(p, 'failed'); closePeer(p, true); } return; }
+  p.open = false;
+  p.lostAt = now();
+  release(p);
+  report(p, 'dropped');
+  render();
+  // the pad stays (let go) for a while, as games don't all like a controller
+  // vanishing; a phone that comes back takes it up again
+  p.timers.push(setTimeout(() => {
+    if (peers.get(p.id) === p && !p.open) { closePeer(p, true); toast(t('padLeft', { n: p.slot + 1 }), p.slot); }
+  }, GRACE));
+  schedule();
+}
+
+function closePeer(p, drop) {
+  for (const t of p.timers) { clearTimeout(t); clearInterval(t); }
+  p.timers = [];
+  p.open = false;
+  try { p.pc.close(); } catch {}
+  if (peers.get(p.id) === p) peers.delete(p.id);
+  if (drop) { push(); render(); }
+}
+
+function kick(p) {
+  send(p, { t: 'kick' });
+  if (room) api('send', { room: room.room, to: p.id, token: room.token }, { type: 'kick' }).catch(() => {});
+  slotOf.delete(p.id);
+  report(p, 'removed');
+  setTimeout(() => closePeer(p, true), 100);
+}
+
+// ---------- gamepads for the hub and the app ----------
+
+function pads() {
+  const out = new Array(SLOTS).fill(null);
+  for (const p of peers.values()) if (p.state && (p.open || now() - p.lostAt < GRACE)) out[p.slot] = p.state;
+  return out;
+}
+
+function push() {
+  const list = pads();
+  shim?.apply(list);
+  const w = opts.frame()?.contentWindow;
+  if (w) { try { w.postMessage({ frunk: 'pad', pads: list }, opts.appsOrigin()); } catch {} }
+}
+
+function ensureShim() {
+  if (shim || document.getElementById('phonepadShim')) return;
+  const s = Object.assign(document.createElement('script'), { id: 'phonepadShim', src: `${opts.appsOrigin()}/_shared/phonepad.js` });
+  s.onload = () => {
+    shim = window.__frunkPad || null;
+    if (shim) shim.onRumble = (slot, p) => rumble(slot, { ms: p.duration, strong: p.strongMagnitude, weak: p.weakMagnitude });
+    push();
+  };
+  document.head.append(s);
+}
+
+function rumble(slot, r) {
+  const p = [...peers.values()].find(x => x.slot === slot && x.open);
+  if (!p || now() - p.lastRumble < 100) return;
+  p.lastRumble = now();
+  send(p, { t: 'rumble', ms: Math.min(+r.ms || 0, 2000), strong: +r.strong || 0, weak: +r.weak || 0 });
+}
+
+// Watchdog: a phone that stopped sending has let go
+setInterval(() => { for (const p of peers.values()) if (p.open && now() - p.last > STALE) release(p); }, 250);
+
+addEventListener('message', e => {
+  const w = opts?.frame()?.contentWindow;
+  if (!w || e.source !== w || e.origin !== opts.appsOrigin()) return;
+  if (e.data?.frunk === 'pad-ready') { if (peers.size) push(); }
+  else if (e.data?.frunk === 'pad-rumble') rumble(e.data.slot | 0, e.data);
+});
+
+// ---------- session summaries ----------
+
+const pct = (list, q) => {
+  const s = list.filter(Number.isFinite).sort((a, b) => a - b);
+  return s.length ? Math.round(s[Math.min(s.length - 1, Math.floor(s.length * q))]) : null;
+};
+
+async function report(p, outcome) {
+  if (!room) return;
+  const r = {
+    outcome, car: navigator.userAgent.slice(0, 200), phone: p.ua, name: p.name, relayOffered: !!ice?.relay,
+    connectMs: p.connectedAt ? Math.round(p.connectedAt - p.offerAt) : null,
+    seconds: p.connectedAt ? Math.round((now() - p.connectedAt) / 1000) : 0,
+    rtt: { median: pct(p.rtts, 0.5), p95: pct(p.rtts, 0.95), n: p.rtts.length },
+    packets: p.got, missedPct: p.got ? Math.round(1000 * p.missed / (p.got + p.missed)) / 10 : null,
+    apps: [...p.apps].slice(0, 30),
+  };
+  try {
+    const stats = await p.pc.getStats();
+    let pair = null;
+    stats.forEach(s => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
+    if (!pair) stats.forEach(s => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+    if (pair) {
+      const l = stats.get(pair.localCandidateId), rm = stats.get(pair.remoteCandidateId);
+      r.path = { local: l?.candidateType, remote: rm?.candidateType, protocol: l?.protocol, relayProtocol: l?.relayProtocol };
+    }
+  } catch {}
+  api('report', { id: p.report }, r).catch(() => {});
+}
+
+// ---------- the sheet ----------
+
+function t(key, vars) { return opts.t(key, vars); }
+
+function toast(text, slot) {
+  const box = $('padToast');
+  if (!box) return;
+  box.textContent = text;
+  box.style.setProperty('--pad-color', COLORS[slot] || COLORS[0]);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, 2500);
+}
+
+async function loadQr() {
+  if (window.QRCode) return;
+  await new Promise((resolve, reject) => {
+    const s = Object.assign(document.createElement('script'), { src: `${opts.appsOrigin()}/probe/qrcode.min.js`, onload: resolve, onerror: reject });
+    document.head.append(s);
+  });
+}
+
+async function showCode() {
+  const status = $('padStatus');
+  $('padCode').textContent = '––– –––';
+  $('padQr').replaceChildren();
+  if (!('RTCPeerConnection' in window)) {
+    status.textContent = t('padNoRtc');
+    if (!reportedNoRtc) {
+      reportedNoRtc = true;
+      api('report', { id: `nortc-${Date.now().toString(36)}` }, { outcome: 'nortc', car: navigator.userAgent.slice(0, 200) }).catch(() => {});
+    }
+    return;
+  }
+  status.textContent = t('padGetting');
+  try {
+    const r = await ensureRoom();
+    await loadQr();
+    if (!sheetOpen || room !== r) return;
+    $('padCode').textContent = `${r.room.slice(0, 3)} ${r.room.slice(3)}`;
+    const link = `${location.origin}/pad/#r=${r.room}&l=${encodeURIComponent(opts.lang())}`;
+    const a = Object.assign(document.createElement('a'), { href: link, target: '_blank', rel: 'noopener', tabIndex: -1 });
+    $('padQr').replaceChildren(a);
+    new QRCode(a, { text: link, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
+    status.textContent = '';
+    render();
+    poll();
+  } catch {
+    status.textContent = t('padError');
+  }
+}
+
+function render() {
+  const list = $('padList');
+  if (!list) return;
+  const live = [...peers.values()].filter(p => p.open || now() - p.lostAt < GRACE).sort((a, b) => a.slot - b.slot);
+  const count = live.filter(p => p.open).length;
+  const badge = $('padCount');
+  badge.hidden = !count;
+  badge.textContent = count;
+  if (!sheetOpen) return;
+  list.replaceChildren(...live.map(p => {
+    const li = document.createElement('li');
+    li.style.setProperty('--pad-color', COLORS[p.slot]);
+    const dot = Object.assign(document.createElement('span'), { className: 'pad-dot' });
+    const who = Object.assign(document.createElement('span'), { className: 'pad-who' });
+    who.append(Object.assign(document.createElement('b'), { textContent: t('padPlayer', { n: p.slot + 1 }) }), ` ${p.name}`);
+    const rtt = p.rtts.length ? `${Math.round(p.rtts[p.rtts.length - 1])} ms` : '';
+    const state = Object.assign(document.createElement('span'), { className: 'pad-rtt', textContent: p.open ? rtt : t('padAway') });
+    const rm = Object.assign(document.createElement('button'), { type: 'button', className: 'ghost pad-remove', textContent: t('padRemove') });
+    rm.onclick = () => kick(p);
+    li.append(dot, who, state, rm);
+    return li;
+  }));
+  $('padEmpty').hidden = live.length > 0;
+}
+
+function openSheet() {
+  if (sheetOpen) return;
+  sheetOpen = true;
+  $('padSheet').hidden = false;
+  $('padClose').focus();
+  render();
+  showCode();
+}
+
+function closeSheet() {
+  if (!sheetOpen) return;
+  sheetOpen = false;
+  $('padSheet').hidden = true;
+  pollUntil = Date.now() + AFTER_SHEET;
+  schedule();
+  $('padBtn').focus({ preventScroll: true });
+}
+
+// ---------- setup, and what hub.js tells it ----------
+
+// o: { appsOrigin(), frame(), lang(), t(key, vars), appName(app), onHome() }
+export function initPad(o) {
+  if (opts) return;   // the hub's init runs again after a failed catalog load
+  opts = o;
+  $('padBtn').hidden = false;
+  $('padBtn').addEventListener('click', openSheet);
+  // the banner for the new feature, until a phone has connected here once or it's closed
+  const seen = () => { try { return localStorage.getItem('hub.padSeen') === '1'; } catch { return true; } };
+  const hidePromo = () => { $('padPromo').hidden = true; try { localStorage.setItem('hub.padSeen', '1'); } catch {} };
+  $('padPromo').hidden = seen() || !('RTCPeerConnection' in window);
+  $('padPromoGo').addEventListener('click', openSheet);
+  $('padPromoHide').addEventListener('click', hidePromo);
+  promoSeen = hidePromo;
+  $('padClose').addEventListener('click', closeSheet);
+  $('padSheet').addEventListener('click', e => { if (e.target === $('padSheet')) closeSheet(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOpen) closeSheet(); });
+  // After a reload, phones that were connected offer again: look for them a while
+  const kept = storedRoom();
+  if (kept && 'RTCPeerConnection' in window) {
+    room = kept;
+    pollUntil = Date.now() + AFTER_SHEET;
+    poll();
+  }
+}
+
+// The open app changed (null: back on the hub). Phones are told, so they can
+// show its name and the layout it suits.
+export function padApp(app) {
+  appInfo = { id: app?.id ?? null, name: app ? opts.appName(app) : null, layout: app && DPAD.has(app.id) ? 'dpad' : 'stick' };
+  for (const p of peers.values()) {
+    if (app) p.apps.add(app.id);
+    hello(p);
+  }
+  // the new frame starts with no phones; phonepad.js asks for them once it loads
+}
+
+export function padSheetOpen() { return sheetOpen; }

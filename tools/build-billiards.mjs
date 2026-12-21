@@ -72,7 +72,8 @@ await build({
 
 const page = readFileSync(`${src}dist/index.html`, 'utf8');
 if (/gstatic|onrender|scoreboard-tailuge/.test(page)) throw new Error('the game page still loads from other sites');
-writeFileSync(`${out}index.html`, page);
+// phone controllers reach the game in its frame through the store's gamepad shim
+writeFileSync(`${out}index.html`, page.replace(/<meta charset[^>]*>/i, m => `${m}\n<script src="/_shared/phonepad.js"></script>`));
 const js = readFileSync(`${out}billiards.js`, 'utf8');
 
 mkdirSync(`${out}css`);

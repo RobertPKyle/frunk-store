@@ -31,7 +31,16 @@ function memory(commands) {
   return commands.map(([cmd, key, ...args]) => {
     const e = live(key);
     switch (cmd) {
-      case 'SET': mem.set(key, { v: String(args[0]), exp: args[1] === 'EX' ? now + args[2] * 1000 : 0 }); return 'OK';
+      case 'SET': {
+        // options: EX seconds, NX (only if missing), GET (answer the old value)
+        const opts = args.slice(1).map(String);
+        const ex = opts.indexOf('EX');
+        const old = e ? e.v : null;
+        if (opts.includes('NX') && e) return opts.includes('GET') ? old : null;
+        mem.set(key, { v: String(args[0]), exp: ex >= 0 ? now + opts[ex + 1] * 1000 : 0 });
+        return opts.includes('GET') ? old : 'OK';
+      }
+      case 'EXISTS': return [key, ...args].filter(k => live(k)).length;
       case 'GET': return e ? e.v : null;
       case 'MGET': return [key, ...args].map(k => live(k)?.v ?? null);
       case 'GETDEL': mem.delete(key); return e ? e.v : null;
@@ -57,9 +66,12 @@ function memory(commands) {
         mem.set(key, { v: JSON.stringify(h), exp: 0 });
         return cmd === 'HSET' ? (had ? 0 : 1) : (had ? 1 : 0);
       }
-      case 'RPUSH': case 'LRANGE': {
+      case 'RPUSH': case 'LRANGE': case 'LTRIM': {
         const l = e ? JSON.parse(e.v) : [];
-        if (cmd === 'LRANGE') return l.slice(+args[0], +args[1] === -1 ? undefined : +args[1] + 1);
+        const from = +args[0] < 0 ? Math.max(0, l.length + +args[0]) : +args[0];
+        const to = +args[1] === -1 ? undefined : (+args[1] < 0 ? l.length + +args[1] + 1 : +args[1] + 1);
+        if (cmd === 'LRANGE') return l.slice(from, to);
+        if (cmd === 'LTRIM') { mem.set(key, { v: JSON.stringify(l.slice(from, to)), exp: e ? e.exp : 0 }); return 'OK'; }
         l.push(...args);
         mem.set(key, { v: JSON.stringify(l), exp: 0 });
         return l.length;
