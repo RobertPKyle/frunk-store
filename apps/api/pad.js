@@ -122,7 +122,11 @@ async function cloudflare(id, token) {
       body: JSON.stringify({ ttl: 12 * 3600 }),
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) { console.error('pad ice: cloudflare HTTP', res.status); return []; }
+    if (!res.ok) {
+      // the key ID's shape only (never a value), to tell a mistyped or swapped one
+      console.error('pad ice: cloudflare HTTP', res.status, `(key ID: ${id.length} chars, ${/^[0-9a-f]+$/i.test(id) ? 'hex' : 'not hex'}${id.startsWith('k1') ? ', looks like the secret' : ''})`);
+      return [];
+    }
     return [].concat((await res.json()).iceServers ?? [])
       .map(s => ({ ...s, urls: usable(s.urls) }))
       .filter(s => s.urls.length);
@@ -139,7 +143,9 @@ async function ice(request) {
   if (env.TURN_URLS && env.TURN_USERNAME && env.TURN_CREDENTIAL) {
     servers.push({ urls: usable(env.TURN_URLS.split(',').map(s => s.trim())), username: env.TURN_USERNAME, credential: env.TURN_CREDENTIAL });
   }
-  if (env.CF_TURN_KEY_ID && env.CF_TURN_KEY_API_TOKEN) servers.push(...await cloudflare(env.CF_TURN_KEY_ID, env.CF_TURN_KEY_API_TOKEN));
+  // values pasted into the dashboard can carry a stray space or line break
+  const id = (env.CF_TURN_KEY_ID || '').trim(), key = (env.CF_TURN_KEY_API_TOKEN || '').trim();
+  if (id && key) servers.push(...await cloudflare(id, key));
   const relay = servers.some(s => [].concat(s.urls).some(u => /^turns?:/.test(u)));
   return json({ iceServers: servers, relay });
 }
