@@ -431,7 +431,8 @@ html:has(.runner:not([hidden])) { overflow: hidden; }
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
 .slow-load { margin: 16px 0 0; max-width: 26em; text-align: center; color: var(--muted); font-size: 15px; }
-.slow-load[hidden] { display: none; }
+.slow-load[hidden], .slow-retry[hidden] { display: none; }
+.slow-retry { margin-top: 14px; pointer-events: auto; }
 .spinner { flex: none; width: 30px; height: 30px; margin-top: 26px; border-radius: 50%; border: 3px solid #2a2f37; border-top-color: var(--accent); animation: spin .8s linear infinite; }
 /* paused, not stopped, so it doesn't jump back while the splash fades, and
    doesn't keep turning out of sight behind the app */
@@ -532,11 +533,20 @@ body {
 .pad-empty { margin: 8px 0 0; color: var(--muted); }
 .pad-note { margin: 12px 0 0; font-size: 15px; color: var(--muted); }
 .pad-toast {
-  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 40; margin: 0; pointer-events: none;
+  position: fixed; top: 12px; left: 0; right: 0; width: max-content; max-width: calc(100% - 24px); z-index: 40; margin: 0 auto; pointer-events: none;
   padding: 8px 16px 8px 34px; border-radius: 12px; background: rgba(20, 22, 27, .94); border: 1px solid rgba(255, 255, 255, .14);
 }
 .pad-toast::before { content: ""; position: absolute; left: 14px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--pad-color, var(--accent)); }
 .pad-toast[hidden] { display: none; }
+/* over a game, at the foot, clear of the Apps button and the game's own bar */
+.pad-offer {
+  position: fixed; bottom: 14px; left: 0; right: 0; width: max-content; max-width: calc(100% - 24px); margin: 0 auto; z-index: 20;
+  display: flex; align-items: center; gap: 12px; padding: 8px 6px 8px 16px;
+  border-radius: 16px; background: rgba(20, 22, 27, .96); border: 1px solid rgba(255, 181, 71, .45);
+}
+.pad-offer[hidden] { display: none; }
+.pad-offer svg { flex: none; color: var(--accent); }
+.pad-offer p { margin: 0; }
 /* the header's buttons fit one row on the car's screen only with the label left out */
 @media (max-width: 900px) { .pad-btn span { display: none; } }
 @media (max-width: 640px) { .pad-body { flex-direction: column; align-items: center; } }

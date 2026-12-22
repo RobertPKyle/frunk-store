@@ -99,6 +99,7 @@
     "inputController": "Het best met een controller",
     "inputBoth": "Aanraken of controller",
     "slowLoad": "Nog aan het laden. Bij een zwak signaal kan dit even duren.",
+    "slowRetry": "Opnieuw",
     "padBtn": "Telefooncontroller",
     "padTitle": "Telefooncontroller",
     "padDone": "Klaar",
@@ -116,7 +117,11 @@
     "padAway": "Opnieuw verbinden…",
     "padRemove": "Verwijderen",
     "padJoined": "Telefoon van speler {n} verbonden",
-    "padLeft": "Telefoon van speler {n} weg"
+    "padLeft": "Telefoon van speler {n} weg",
+    "padReady": "Klaar. Druk op A op een telefoon om te beginnen, of scan de code om een speler toe te voegen.",
+    "padOffer": "Geen controller? Gebruik je telefoon.",
+    "holdHome": "Blijf vasthouden om terug te gaan naar de apps",
+    "holdTip": "Houd Select + Start ingedrukt om terug te gaan naar de apps"
   },
   "tags": {
     "Game": "Game",

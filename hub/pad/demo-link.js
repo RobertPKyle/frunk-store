@@ -47,6 +47,7 @@ export function connectPad(code, on) {
       console.log('[demo pad] home');
       later(300, () => on.onHello(hello = { ...hello, app: null }));
     },
+    invite() { rec.invites = (rec.invites || 0) + 1; },
     close() {
       if (!open) return;
       open = false;

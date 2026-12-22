@@ -153,11 +153,15 @@ unlike the Tesla app's own controller (Ryzen cars and Tesla Arcade only).
 
 - `hub/pad/` is the phone's page: `pad.js` draws the controls (stick or
   D-pad layout; the car suggests one per app) and `link.js` holds the
-  connection.
+  connection. With the phone's rotation locked, the controller can be drawn on
+  its side. Scanning the code again on the same phone moves the controller to
+  the new tab, as the same player.
 - `hub/padlink.js` is the car's side, in the hub page, so the connection
   stays up while apps open and close in its frame. It turns each phone into
   a gamepad for the hub's own controller navigation and posts the phones'
-  state into the open app.
+  state into the open app. A or Start on a phone closes the sheet, "Add a
+  player" in the phone's menu opens it over the running game, and a game that
+  plays best with a controller offers a phone when it finds none.
 - `apps/_shared/phonepad.js`, loaded first by every app page, makes those
   states real-looking gamepads: `navigator.getGamepads()` lists one per
   phone with the standard layout, and `gamepadconnected` fires, so games
@@ -1465,7 +1469,7 @@ npm run build:og                        # link preview pictures in hub/og/ (need
 npm run dev                             # hub on localhost:5173, apps on 127.0.0.1:5174
 npm run test:e2e                        # checks against the dev server
 npm run test:pad                        # phone controller round trip, on its own dev server (ports 5273/5274)
-npm run pad:reports                     # phone controller session summaries from production (pulls the Redis keys once)
+npm run pad:reports                     # phone controller session summaries from production (pulls the Redis keys, and deletes them)
 node tools/e2e.mjs https://frunk.store  # checks against production
 
 # deploy (each folder is linked to its own Vercel project)

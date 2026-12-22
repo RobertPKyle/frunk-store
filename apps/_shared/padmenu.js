@@ -29,8 +29,10 @@ export function padMenu(root, items) {
   function move(to, all) {
     const cur = document.activeElement;
     let next = null;
-    // the first press lands on Continue if there is one, else the first game
-    if (!all.includes(cur)) next = all.includes(last) ? last : all.find(n => n.id === 'continue') ?? all.find(n => n.id !== 'fromPhone' && n.id !== 'phoneBtn') ?? all[0];
+    // the first press after a touch lights the button that already has the
+    // focus; else it lands on Continue if there is one, or the first game
+    if (!showing && all.includes(cur)) next = cur;
+    else if (!all.includes(cur)) next = all.includes(last) ? last : all.find(n => n.id === 'continue') ?? all.find(n => n.id !== 'fromPhone' && n.id !== 'phoneBtn') ?? all[0];
     else {
       const r = cur.getBoundingClientRect();
       const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;

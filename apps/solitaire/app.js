@@ -600,26 +600,22 @@ function startGame(game, opt, seed) {
 }
 
 let sure = null;   // the button waiting for a second tap to give up a game
+function unsure() {
+  clearTimeout(confirmFirst.timer);
+  if (!sure) return;
+  sure.classList.remove('sure');
+  sure.lastChild.textContent = sure._label;
+  sure = null;
+}
 function confirmFirst(button, label, then) {
-  if (!s || !s.counted || s.over || sure === button) {
-    clearTimeout(confirmFirst.timer);
-    sure?.classList.remove('sure');
-    if (sure?._label) sure.lastChild.textContent = sure._label;
-    sure = null;
-    then();
-    return;
-  }
-  sure?.classList.remove('sure');
+  const again = sure === button;
+  unsure();
+  if (!s || !s.counted || s.over || again) { then(); return; }
   sure = button;
   button._label ??= button.lastChild.textContent;
   button.lastChild.textContent = label;
   button.classList.add('sure');
-  clearTimeout(confirmFirst.timer);
-  confirmFirst.timer = setTimeout(() => {
-    button.classList.remove('sure');
-    button.lastChild.textContent = button._label;
-    if (sure === button) sure = null;
-  }, 3000);
+  confirmFirst.timer = setTimeout(unsure, 3000);
 }
 
 function newDeal(now = false) {
@@ -674,7 +670,8 @@ $('games').addEventListener('click', e => {
   const b = e.target.closest('[data-play]');
   if (!b) return;
   const game = b.dataset.play;
-  startGame(game, Number(b.dataset.opt ?? 0));
+  // there is one game on the table at a time: a new one gives up the one in progress
+  confirmFirst(b, 'Sure?', () => startGame(game, Number(b.dataset.opt ?? 0)));
 });
 $('games').addEventListener('submit', e => {
   e.preventDefault();
@@ -687,8 +684,10 @@ $('games').addEventListener('submit', e => {
     return;
   }
   input.blur();
-  prefs.deal = String(n);
-  startGame('freecell', 0, n);
+  confirmFirst(e.target.querySelector('.play'), 'Sure?', () => {
+    prefs.deal = String(n);
+    startGame('freecell', 0, n);
+  });
 });
 $('keepBtn').addEventListener('click', () => { closeSheets(); render(); think(); });
 $('statsBtn').addEventListener('click', openStats);

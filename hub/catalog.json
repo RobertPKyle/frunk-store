@@ -775,7 +775,7 @@
       "path": "/wagon/",
       "icon": "/wagon/icon.svg",
       "added": "2026-11-05",
-      "input": "touch",
+      "input": "both",
       "tags": [
         "Game",
         "Offline"

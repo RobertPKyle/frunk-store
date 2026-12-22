@@ -210,10 +210,33 @@ function storeScreen() {
   cart = Object.fromEntries(Object.keys(G.ITEMS).map(k => [k, 0]));
   goodRows = {};
   drawGoods();
+  $('store').scrollTop = 0;   // left at the bottom by the last visit
 }
 
 function cartCost() {
   return Object.entries(cart).reduce((t, [k, n]) => t + G.storePrice(s, k) * n / (G.ITEMS[k].per || 1), 0);
+}
+// Held down, a button goes on stepping: the outfit the outfitter suggests is
+// 50 taps otherwise. A controller presses it through click(), which comes
+// with no pointer, so there it repeats for as long as the pad's button is down.
+function holdToRepeat(b, step) {
+  let timer = 0, repeated = false;
+  const padDown = () => [...navigator.getGamepads()].some(p => p?.buttons[0]?.pressed || p?.buttons[1]?.pressed);
+  const run = held => {
+    if (!b.isConnected || (held && !held())) return;
+    repeated = true;
+    step();
+    timer = setTimeout(run, 110, held);
+  };
+  const wait = held => { clearTimeout(timer); repeated = false; timer = setTimeout(run, 450, held); };
+  b.addEventListener('pointerdown', () => wait());
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(type, () => clearTimeout(timer));
+  b.addEventListener('contextmenu', e => e.preventDefault());   // a long press
+  b.onclick = e => {
+    if (e.detail && repeated) return;   // the finger lifting after a hold
+    step();
+    if (!e.detail) wait(padDown);
+  };
 }
 // The rows are built once per visit and updated in place, so a controller's
 // highlight stays on the button being pressed. A button that can't be used
@@ -224,8 +247,10 @@ function buildGoods() {
   $('goods').replaceChildren(...Object.entries(G.ITEMS).map(([k, it]) => {
     const what = h('span');
     const qty = h('div', { class: 'qty' });
-    const less = btn('−', () => { if (cart[k] > 0) { cart[k] -= it.step; drawGoods(); } }, { 'aria-label': `Less ${it.name}` });
-    const more = btn('+', () => { if (canAdd(k)) { cart[k] += it.step; drawGoods(); } }, { 'aria-label': `More ${it.name}` });
+    const less = btn('−', null, { 'aria-label': `Less ${it.name}` });
+    const more = btn('+', null, { 'aria-label': `More ${it.name}` });
+    holdToRepeat(less, () => { if (cart[k] > 0) { cart[k] -= it.step; drawGoods(); } });
+    holdToRepeat(more, () => { if (canAdd(k)) { cart[k] += it.step; drawGoods(); } });
     goodRows[k] = { what, qty, less, more };
     return h('div', { class: 'good' }, h('div', { class: 'what' }, h('b', {}, it.name), what), less, qty, more);
   }));
@@ -240,7 +265,7 @@ function drawGoods() {
     const row = goodRows[k];
     const price = G.storePrice(s, k);
     const have = s[k], qty = cart[k];
-    const unitLabel = k === 'food' ? `$${price.toFixed(2)} a lb` : `$${price.toFixed(2)} a ${it.unit}`;
+    const unitLabel = `$${price.toFixed(2)} ${/^[aeiou]/.test(it.unit) ? 'an' : 'a'} ${it.unit}`;
     const haveLabel = k === 'ammo' ? `${have} bullets` : k === 'food' ? `${Math.round(have)} lb` : String(have);
     row.what.textContent = `${unitLabel} · you have ${haveLabel}`;
     row.qty.textContent = k === 'ammo' ? `${qty / 20} box${qty === 20 ? '' : 'es'}` : k === 'food' ? `${qty} lb` : String(qty);

@@ -89,6 +89,7 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
   margin: 0; padding: 12px 14px; border-radius: 14px; font-size: 15px; line-height: 1.35;
   background: rgba(239, 75, 75, .1); border: 1px solid rgba(239, 75, 75, .35); color: #ffb9b9;
 }
+.join-error.note { background: rgba(255, 181, 71, .08); border-color: rgba(255, 181, 71, .3); color: var(--text); }
 .howto { margin: 0; color: var(--muted); font-size: 15px; }
 
 /* A phone held sideways has room for two columns, and one column would
@@ -272,9 +273,23 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
   gap: 16px; padding: 24px; background: var(--bg); text-align: center;
 }
 @media (orientation: portrait) {
-  .mode-pad .rotate { display: flex; }
-  .mode-pad .pad { visibility: hidden; }
+  .mode-pad:not(.turned) .rotate { display: flex; }
+  .mode-pad:not(.turned) .pad { visibility: hidden; }
+  /* The rotation is locked: the controller and its menu are laid out as wide
+     as the page is tall and turned a quarter, the top along the right edge.
+     The notch is then on their left and the home bar on their right. */
+  .turned .pad, .turned .sheet {
+    --sl: env(safe-area-inset-top, 0px); --st: env(safe-area-inset-right, 0px);
+    --sr: env(safe-area-inset-bottom, 0px); --sb: env(safe-area-inset-left, 0px);
+    inset: 0 auto auto 0; width: 100vh; width: 100dvh; height: 100vw;
+    transform-origin: 0 0; transform: translateX(100vw) rotate(90deg);
+  }
 }
+.turn {
+  min-height: 48px; margin-top: 12px; padding: 10px 20px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 16px;
+}
+.turn:active { background: var(--card-hover); }
 .rotate svg { color: var(--accent); }
 .rotate p { margin: 0; max-width: 280px; font: 600 22px/1.25 var(--head); letter-spacing: -0.01em; }
 .rotate-player { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }
@@ -314,6 +329,11 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 .switch span { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--muted); transition: transform .15s, background-color .15s; }
 .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
 .switch[aria-checked="true"] span { transform: translateX(24px); background: #1a1205; }
+.show-code {
+  flex: none; height: 44px; padding: 0 18px; border-radius: 12px;
+  border: 1px solid var(--accent); background: rgba(255, 181, 71, .1); color: var(--accent); font-size: 15px;
+}
+.show-code:active { background: rgba(255, 181, 71, .2); }
 .danger {
   margin-top: 6px; height: 50px; border-radius: 14px; border: 1px solid rgba(239, 75, 75, .45);
   background: rgba(239, 75, 75, .08); color: #ff8f8f; font: 600 15px/1 var(--head);

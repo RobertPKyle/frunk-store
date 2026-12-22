@@ -322,6 +322,8 @@ async function play(arena, btn) {
   if (starting || q3) return;
   starting = true;
   btn?.classList.add('busy');
+  // picked with a controller: no touch controls from the first moment on
+  if ([...(navigator.getGamepads?.() ?? [])].some(p => p?.buttons.some(b => b.pressed))) input.auto('pad');
   // Made inside the tap, so the browser lets it play
   try { audio = new AudioContext({ sampleRate: RATE }); } catch {
     try { audio = new AudioContext(); } catch { audio = null; }
@@ -405,13 +407,16 @@ function padDirs(p, s) {
 }
 
 // Buttons by position: a is the right face button (A on Nintendo layouts),
-// b the bottom one, x the left, y the top
+// b the bottom one, x the left, y the top. In menus the names count instead:
+// pick is the button marked A and back the one marked B. The car's virtual
+// pad has those two the other way round; phones and other pads have A at the
+// bottom.
 function readPad(p, s) {
   const on = i => p.buttons[i] && p.buttons[i].pressed;
   const ax = p.axes;
   if (p.mapping !== 'standard') {
     padDirs(p, s);
-    for (const [i, b] of [[0, 'a'], [1, 'b'], [3, 'x'], [4, 'y'], [6, 'l'], [7, 'r'], [10, 'select'], [11, 'start']]) if (on(i)) s.held.add(b);
+    for (const [i, b] of [[0, 'a'], [0, 'pick'], [1, 'b'], [1, 'back'], [3, 'x'], [4, 'y'], [6, 'l'], [7, 'r'], [10, 'select'], [11, 'start']]) if (on(i)) s.held.add(b);
     return;
   }
   if (Math.abs(ax[2] || 0) > 0.5 || Math.abs(ax[3] || 0) > 0.5) twinStick.add(p.index);
@@ -433,6 +438,9 @@ function readPad(p, s) {
   if (on(14)) s.dirs.add('left');
   if (on(15)) s.dirs.add('right');
   for (const [i, b] of [[1, 'a'], [0, 'b'], [2, 'x'], [3, 'y'], [4, 'l'], [5, 'r'], [6, 'lt'], [7, 'rt'], [8, 'select'], [9, 'start']]) if (on(i)) s.held.add(b);
+  const swapped = /tesla virtual/i.test(p.id);
+  if (on(swapped ? 1 : 0)) s.held.add('pick');
+  if (on(swapped ? 0 : 1)) s.held.add('back');
 }
 
 // While a controller is in use, the on-screen controls are hidden;
@@ -500,6 +508,7 @@ function loop(t) {
     everActive = true;
     $('loading').hidden = true;
     if (input.mode === 'touch') hint('Drag to look, use the stick to walk');
+    else if (!$('player').classList.contains('mouse')) hint('Right trigger fires, left trigger jumps, Start opens the menu', 6000);
   }
   // Left the arena (the game's menu), or it never started
   if (everActive && conn <= CA_DISCONNECTED) return leave();
@@ -543,8 +552,8 @@ function loop(t) {
 
   if (mode === 'menu') {
     const keys = new Set([...s.dirs, ...s.stick]);
-    if (s.held.has('a')) keys.add('enter');
-    if (s.held.has('b') || s.held.has('start')) keys.add('escape');
+    if (s.held.has('pick')) keys.add('enter');
+    if (s.held.has('back') || s.held.has('start')) keys.add('escape');
     menuKeys(keys, t);
     gameButtons(new Set());
     q3._web_move(0, 0, 0, 0);

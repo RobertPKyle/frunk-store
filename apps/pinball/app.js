@@ -5,7 +5,8 @@
 import { memberGate } from '../_shared/members.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { padMenu } from '../_shared/padmenu.js';
-import { createGame, TICK } from './game.js';
+import { secondTap } from '../_shared/gamepage.js';
+import { createGame, BALLS, TICK } from './game.js';
 import { createRenderer, createDmd } from './render.js';
 import { createSound } from './sound.js';
 
@@ -13,6 +14,7 @@ await memberGate('pinball');
 
 const $ = id => document.getElementById(id);
 const PREFS_KEY = 'frunk.pinball.prefs', SCORES_KEY = 'frunk.pinball.scores', STATS_KEY = 'frunk.pinball.stats';
+const GAME_KEY = 'frunk.pinball.game';   // the game in progress, as it stood when its current ball was served
 const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const save = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} };
 const fmt = n => n.toLocaleString('en-US');
@@ -64,12 +66,35 @@ function showStart() {
   $('start').hidden = false;
   showScores($('scoreList'));
   $('noScores').hidden = scores.length > 0;
-  focus($('play'));
+  const kept = keptGame();
+  $('continue').hidden = !kept;
+  $('play').hidden = !!kept;
+  $('play2').textContent = kept ? 'New game' : 'Play';
+  $('play2').classList.toggle('primary', !kept);
+  if (kept) $('continue').textContent = `Continue: ball ${kept.ball} of ${BALLS}, ${fmt(kept.score)}`;
+  focus($(kept ? 'continue' : 'play'));
+}
+
+// A game left by Quit, the hub's Apps button or a reload goes on from the
+// start of the ball that was in play. What that ball had scored is given up,
+// so leaving is no way to save a ball about to drain.
+function keptGame() {
+  const g = load(GAME_KEY, null);
+  return g && g.v === 1 && g.ball >= 1 && g.ball <= BALLS && g.score >= 0 ? g : null;
+}
+function keepGame(carry) {
+  if (carry) save(GAME_KEY, { v: 1, ...carry });
+  else try { localStorage.removeItem(GAME_KEY); } catch {}
 }
 
 function newGame() {
+  keepGame(null);
+  startGame();
+}
+
+function startGame(from = null) {
   sound.unlock();
-  game = createGame({ seed: seedParam ? +seedParam : undefined, sound: playSound });
+  game = createGame({ seed: seedParam ? +seedParam : undefined, sound: playSound, onBall: keepGame, from });
   paused = false; overShown = false;
   gameStart = performance.now();
   $('start').hidden = true;
@@ -101,18 +126,27 @@ function gameOver() {
   const high = game.score > 0 && place < 5;
   $('enter').hidden = !high;
   $('overButtons').hidden = high;
-  showScores($('overScores'));
   if (high) {
     playSound('highScore');
     letters = (prefs.initials || 'AAA').padEnd(3, 'A').slice(0, 3).split('');
+    // on the list at once under the last initials used, so closing the app
+    // here doesn't lose it; Save puts in the ones picked
+    entry = { n: initials(), s: game.score, d: new Date().toISOString().slice(0, 10) };
+    scores.push(entry);
+    scores.sort((a, b) => b.s - a.s);
+    scores = scores.slice(0, 5);
+    save(SCORES_KEY, scores);
     drawInitials();
     focus($('initials').querySelector('button'));
   } else focus($('againBtn'));
+  showScores($('overScores'), high ? scores.indexOf(entry) : -1);
   $('over').hidden = false;
 }
 
 // initials: three letters, each with up and down buttons (works by touch and controller)
 let letters = ['A', 'A', 'A'];
+let entry = null;   // this game's line in the high scores
+const initials = () => letters.join('').trim() || '???';
 const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
 function drawInitials() {
   const box = $('initials');
@@ -130,33 +164,54 @@ function drawInitials() {
       letters[i] = ABC[(ABC.indexOf(letters[i]) + d + ABC.length) % ABC.length];
       b.textContent = letters[i] === ' ' ? '_' : letters[i];
     };
-    up.onclick = () => step(1);
-    down.onclick = () => step(-1);
+    holdToRepeat(up, () => step(1));
+    holdToRepeat(down, () => step(-1));
     col.append(up, b, down);
     box.append(col);
   });
 }
+// Held down, a button goes on stepping: Z is 25 taps from A. A controller
+// presses it through click(), which comes with no pointer, so there it
+// repeats for as long as the pad's button is down.
+function holdToRepeat(b, step) {
+  let timer = 0, repeated = false;
+  const padDown = () => [...navigator.getGamepads()].some(p => p?.buttons[0]?.pressed || p?.buttons[1]?.pressed);
+  const run = held => {
+    if (!b.isConnected || (held && !held())) return;
+    repeated = true;
+    step();
+    timer = setTimeout(run, 110, held);
+  };
+  const wait = held => { clearTimeout(timer); repeated = false; timer = setTimeout(run, 450, held); };
+  b.addEventListener('pointerdown', () => wait());
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(type, () => clearTimeout(timer));
+  b.addEventListener('contextmenu', e => e.preventDefault());   // a long press
+  b.onclick = e => {
+    if (e.detail && repeated) return;   // the finger lifting after a hold
+    step();
+    if (!e.detail) wait(padDown);
+  };
+}
 $('saveName').onclick = () => {
-  const n = letters.join('').trim() || '???';
   prefs.initials = letters.join('');
   save(PREFS_KEY, prefs);
-  scores.push({ n, s: game.score, d: new Date().toISOString().slice(0, 10) });
-  scores.sort((a, b) => b.s - a.s);
-  scores = scores.slice(0, 5);
+  entry.n = initials();
   save(SCORES_KEY, scores);
   $('enter').hidden = true;
   $('overButtons').hidden = false;
-  showScores($('overScores'), scores.findIndex(s => s.n === n && s.s === game.score));
+  showScores($('overScores'), scores.indexOf(entry));
   focus($('againBtn'));
 };
 
 // ---------- buttons ----------
 
 $('play').onclick = $('play2').onclick = newGame;
+$('continue').onclick = () => startGame(keptGame());
 $('pauseBtn').onclick = () => pause(true);
 $('resumeBtn').onclick = () => pause(false);
-$('restartBtn').onclick = newGame;
-$('quitBtn').onclick = showStart;
+// next to Resume, and either gives up the ball in play
+secondTap($('restartBtn'), newGame);
+secondTap($('quitBtn'), showStart);
 $('againBtn').onclick = newGame;
 $('doneBtn').onclick = showStart;
 $('nudgeBtn').addEventListener('pointerdown', e => { e.preventDefault(); game?.nudge(); });

@@ -61,4 +61,7 @@ export const EN_UI = {
   padRemove: 'Remove',
   padJoined: 'Player {n} phone connected',
   padLeft: 'Player {n} phone left',
+  padReady: 'Ready. Press A on a phone to start, or scan the code to add a player.',
+  holdHome: 'Keep holding to go back to the apps',
+  holdTip: 'Hold Select + Start to come back to the apps',
 };

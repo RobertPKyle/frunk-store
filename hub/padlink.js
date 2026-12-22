@@ -22,7 +22,10 @@ const POLL_AWAY = 2500;        // the same for a minute after, and while a phone
 const AFTER_SHEET = 60e3;      // ms it keeps looking after the sheet closes
 const GRACE = 60e3;            // ms a dropped phone keeps its pad (zeroed) before the pad goes
 const STALE = 1000;            // ms without a message before a phone's controls count as let go
+const QUIET = 3000;            // ms without a message before the car also looks for that phone offering again
 const KEEP_ROOM = 10 * 60e3;   // ms between keep-alives for the room while phones are connected
+const OFFER_TIME = 12e3;       // ms the "use your phone" note stays over a game
+const START = 1 << 0 | 1 << 9; // A and Start: on the sheet, a phone's press of either closes it
 const ROOM_KEY = 'hub.padRoom';
 
 // Apps whose controls are a D-pad and a few buttons: the phone shows a D-pad
@@ -43,11 +46,13 @@ let shim = null;               // the hub's own copy of phonepad.js, once loaded
 let reportedNoRtc = false;
 let toastTimer = 0;
 let promoSeen = () => {};
+let offerTimer = 0;
 
 // ---------- rooms ----------
 
 function saveRoom() {
-  try { room ? localStorage.setItem(ROOM_KEY, JSON.stringify({ ...room, at: Date.now() })) : localStorage.removeItem(ROOM_KEY); } catch {}
+  // with who was which player, so a reload doesn't swap two players over
+  try { room ? localStorage.setItem(ROOM_KEY, JSON.stringify({ ...room, slots: [...slotOf], at: Date.now() })) : localStorage.removeItem(ROOM_KEY); } catch {}
 }
 function storedRoom() {
   try {
@@ -56,13 +61,17 @@ function storedRoom() {
   } catch {}
   return null;
 }
+function takeRoom({ slots, ...kept }) {
+  room = kept;
+  for (const [id, slot] of Array.isArray(slots) ? slots : []) if (!slotOf.has(id) && slot >= 0 && slot < SLOTS) slotOf.set(id, slot);
+}
 
 // The room this car has, or a new one
 async function ensureRoom() {
   if (room) return room;
   const kept = storedRoom();
   if (kept) {
-    try { await api('resume', { room: kept.room, token: kept.token }); room = kept; saveRoom(); return room; } catch (e) { if (e.status !== 404) throw e; }
+    try { await api('resume', { room: kept.room, token: kept.token }); takeRoom(kept); saveRoom(); return room; } catch (e) { if (e.status !== 404) throw e; }
   }
   const got = await api('open');
   room = { room: got.room, token: got.token, from: 0 };
@@ -79,7 +88,11 @@ function forgetRoom() {
 
 // ---------- looking for phones ----------
 
-const anyAway = () => [...peers.values()].some(p => !p.open && now() - p.lostAt < GRACE);
+// A phone that has gone quiet (locked, or off the network) counts too. The
+// connection itself takes up to half a minute to be called dead, and the phone
+// may be back and offering again well before that.
+const quiet = p => p.open && now() - p.last > QUIET && now() - p.last < GRACE;
+const anyAway = () => [...peers.values()].some(p => quiet(p) || (!p.open && now() - p.lostAt < GRACE));
 
 function schedule() {
   clearTimeout(pollTimer);
@@ -150,10 +163,11 @@ async function answer(m) {
     state: old ? { b: 0, a: [0, 0, 0, 0], lt: 0, rt: 0 } : null, seq: null, last: 0,
     lostAt: old ? (old.open ? now() : old.lostAt) : now(), offerAt: now(), connectedAt: 0,
     rtts: [], got: 0, missed: 0, pings: new Map(), pingN: 0, report: `${room.room}-${m.id.slice(0, 8)}-${Date.now().toString(36)}`,
-    apps: new Set(appInfo.id ? [appInfo.id] : []), lastRumble: 0, timers: [],
+    apps: new Set(appInfo.id ? [appInfo.id] : []), lastRumble: 0, timers: [], hold: 0, wasQuiet: false,
   };
   peers.set(m.id, p);
   slotOf.set(m.id, slot);
+  saveRoom();
   ensureShim();
 
   p.pc.ondatachannel = ({ channel }) => {
@@ -192,8 +206,9 @@ function onOpen(p) {
   hello(p);
   push();
   render();
-  toast(t('padJoined', { n: p.slot + 1 }), p.slot);
+  padToast(t('padJoined', { n: p.slot + 1 }), p.slot);
   promoSeen();
+  hideOffer();
   p.timers.push(setInterval(() => ping(p), 1000));
   if (first) {
     p.timers.push(setTimeout(() => report(p, 'connected'), 3000));
@@ -234,6 +249,8 @@ function onCtl(p, text) {
     render();
   } else if (m.t === 'home') {
     opts.onHome();
+  } else if (m.t === 'invite') {
+    openSheet();   // "Add a player" on a phone: the code, over the game if one is open
   } else if (m.t === 'bye') {
     report(p, 'left');
     closePeer(p, true);
@@ -251,6 +268,15 @@ function onPad(p, data) {
   p.seq = d.seq;
   p.got++;
   p.last = now();
+  p.wasQuiet = false;
+  // A or Start on the sheet: this player is ready, so the sheet goes. That
+  // press stops here until it's let go, so it isn't also a press in the game.
+  if (sheetOpen && d.b & START && !(p.state?.b & START) && !(p.hold & START)) {
+    p.hold = d.b;
+    closeSheet();
+  }
+  p.hold &= d.b;
+  d.b &= ~p.hold;
   const s = p.state;
   if (s && s.b === d.b && s.lt === d.lt && s.rt === d.rt && s.a.every((v, i) => v === d.a[i])) return;
   p.state = { b: d.b, a: d.a, lt: d.lt, rt: d.rt };
@@ -276,7 +302,7 @@ function onLost(p, failed = false) {
   // the pad stays (let go) for a while, as games don't all like a controller
   // vanishing; a phone that comes back takes it up again
   p.timers.push(setTimeout(() => {
-    if (peers.get(p.id) === p && !p.open) { closePeer(p, true); toast(t('padLeft', { n: p.slot + 1 }), p.slot); }
+    if (peers.get(p.id) === p && !p.open) { closePeer(p, true); padToast(t('padLeft', { n: p.slot + 1 }), p.slot); }
   }, GRACE));
   schedule();
 }
@@ -294,6 +320,7 @@ function kick(p) {
   send(p, { t: 'kick' });
   if (room) api('send', { room: room.room, to: p.id, token: room.token }, { type: 'kick' }).catch(() => {});
   slotOf.delete(p.id);
+  saveRoom();
   report(p, 'removed');
   setTimeout(() => closePeer(p, true), 100);
 }
@@ -332,13 +359,21 @@ function rumble(slot, r) {
 }
 
 // Watchdog: a phone that stopped sending has let go
-setInterval(() => { for (const p of peers.values()) if (p.open && now() - p.last > STALE) release(p); }, 250);
+setInterval(() => {
+  for (const p of peers.values()) {
+    if (!p.open || now() - p.last <= STALE) continue;
+    release(p);
+    if (quiet(p) && !p.wasQuiet) { p.wasQuiet = true; schedule(); }
+  }
+}, 250);
 
 addEventListener('message', e => {
   const w = opts?.frame()?.contentWindow;
   if (!w || e.source !== w || e.origin !== opts.appsOrigin()) return;
   if (e.data?.frunk === 'pad-ready') { if (peers.size) push(); }
   else if (e.data?.frunk === 'pad-rumble') rumble(e.data.slot | 0, e.data);
+  // a game was just switched to Controller with none there (_shared/inputswap.js)
+  else if (e.data?.frunk === 'pad-offer') showOffer();
 });
 
 // ---------- session summaries ----------
@@ -375,14 +410,16 @@ async function report(p, outcome) {
 
 function t(key, vars) { return opts.t(key, vars); }
 
-function toast(text, slot) {
+// A line at the top of the screen for a moment, over the hub or an app; with
+// a player's number, in that player's color
+export function padToast(text, slot, ms = 2500) {
   const box = $('padToast');
   if (!box) return;
   box.textContent = text;
   box.style.setProperty('--pad-color', COLORS[slot] || COLORS[0]);
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, 2500);
+  toastTimer = setTimeout(() => { box.hidden = true; }, ms);
 }
 
 async function loadQr() {
@@ -445,12 +482,14 @@ function render() {
     li.append(dot, who, state, rm);
     return li;
   }));
-  $('padEmpty').hidden = live.length > 0;
+  $('padEmpty').textContent = t(count ? 'padReady' : 'padEmpty');
+  $('padEmpty').hidden = live.length > 0 && !count;
 }
 
 function openSheet() {
   if (sheetOpen) return;
   sheetOpen = true;
+  hideOffer();
   $('padSheet').hidden = false;
   $('padClose').focus();
   render();
@@ -463,7 +502,43 @@ function closeSheet() {
   $('padSheet').hidden = true;
   pollUntil = Date.now() + AFTER_SHEET;
   schedule();
-  $('padBtn').focus({ preventScroll: true });
+  // opened over a game, the keys go back to the game
+  if (appInfo.id) opts.frame()?.focus();
+  else $('padBtn').focus({ preventScroll: true });
+}
+
+// ---------- "use your phone", over a game ----------
+
+// A game that plays best with a controller, opened with none around: a small
+// note offers the phone, so nobody has to leave the game to find the button
+// in the hub. It shows by itself the first few times only, or for as long as
+// phones are used here, and × stops that for good. Switching a game to
+// Controller with none connected always brings it up.
+const kept = {
+  get(key) { try { return localStorage.getItem('hub.' + key); } catch { return null; } },
+  set(key, v) { try { localStorage.setItem('hub.' + key, v); } catch {} },
+};
+const padsHere = () => [...peers.values()].some(p => p.open) || [...(navigator.getGamepads?.() ?? [])].some(Boolean);
+
+function showOffer() {
+  if (sheetOpen || padsHere() || !('RTCPeerConnection' in window)) return;
+  $('padOffer').hidden = false;
+  clearTimeout(offerTimer);
+  offerTimer = setTimeout(hideOffer, OFFER_TIME);
+}
+
+function hideOffer() {
+  clearTimeout(offerTimer);
+  $('padOffer').hidden = true;
+}
+
+// hub.js calls this once an app's page is in
+export function padAppShown(app) {
+  if (app.input !== 'controller' || kept.get('padOfferOff') || padsHere()) return;
+  const shows = +kept.get('padOffers') || 0;
+  if (shows >= 3 && !kept.get('padUsed')) return;
+  kept.set('padOffers', shows + 1);
+  showOffer();
 }
 
 // ---------- setup, and what hub.js tells it ----------
@@ -480,14 +555,17 @@ export function initPad(o) {
   $('padPromo').hidden = seen() || !('RTCPeerConnection' in window);
   $('padPromoGo').addEventListener('click', openSheet);
   $('padPromoHide').addEventListener('click', hidePromo);
-  promoSeen = hidePromo;
+  promoSeen = () => { hidePromo(); kept.set('padUsed', '1'); };
+  $('padOfferGo').addEventListener('click', openSheet);
+  $('padOfferHide').addEventListener('click', () => { hideOffer(); kept.set('padOfferOff', '1'); });
+  addEventListener('gamepadconnected', hideOffer);
   $('padClose').addEventListener('click', closeSheet);
   $('padSheet').addEventListener('click', e => { if (e.target === $('padSheet')) closeSheet(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOpen) closeSheet(); });
   // After a reload, phones that were connected offer again: look for them a while
-  const kept = storedRoom();
-  if (kept && 'RTCPeerConnection' in window) {
-    room = kept;
+  const last = storedRoom();
+  if (last && 'RTCPeerConnection' in window) {
+    takeRoom(last);
     pollUntil = Date.now() + AFTER_SHEET;
     poll();
   }
@@ -496,6 +574,7 @@ export function initPad(o) {
 // The open app changed (null: back on the hub). Phones are told, so they can
 // show its name and the layout it suits.
 export function padApp(app) {
+  hideOffer();
   appInfo = { id: app?.id ?? null, name: app ? opts.appName(app) : null, layout: app && DPAD.has(app.id) ? 'dpad' : 'stick' };
   for (const p of peers.values()) {
     if (app) p.apps.add(app.id);

@@ -69,6 +69,10 @@ export function inputSwap({ id, button, start = 'touch', apply }) {
     pinned = mode === 'pad' ? 'touch' : 'pad';
     write(key, pinned);
     set(pinned);
+    // no controller to swap to: the hub offers a phone as one
+    if (pinned === 'pad' && window.parent !== window && ![...(navigator.getGamepads?.() ?? [])].some(Boolean)) {
+      window.parent.postMessage({ frunk: 'pad-offer' }, '*');
+    }
   });
   show();
   apply(mode);

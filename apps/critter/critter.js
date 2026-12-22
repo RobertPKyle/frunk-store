@@ -120,6 +120,7 @@ function showState() {
   $('pauseBtn').disabled = !(context === PAUSED || inGame);
   for (const b of [$('alt'), $('special')]) b.hidden = !touchMode || !inGame;
   $('over').hidden = !(context === GAME && !alive && !nameWanted);
+  $('resumeBtn').hidden = context !== PAUSED;   // the game itself draws nothing to say it's paused
   if (nameWanted && $('name').hidden) {
     $('nameInput').value = settings.get('name', 'Driver');
     $('name').hidden = false;
@@ -136,6 +137,7 @@ function readState() {
   showState();
   if (context !== before) {
     releaseHeld();
+    menuBackAt = 0;
     if (context === MENU && before === GAME) save();
   }
 }
@@ -155,7 +157,7 @@ $('nameForm').onsubmit = e => {
 
 // ---------- top bar ----------
 
-$('pauseBtn').onclick = () => { if (running) tapKey(KEY.P); };
+$('pauseBtn').onclick = $('resumeBtn').onclick = () => { if (running) tapKey(KEY.P); };
 $('menuBtn').onclick = () => { if (running) tapKey(KEY.BACKSPACE); };
 $('againBtn').onclick = () => { if (running) tapKey(KEY.CTRL); };   // the game restarts on the third weapon's button
 $('overMenuBtn').onclick = () => { if (running) tapKey(KEY.BACKSPACE); };
@@ -177,6 +179,7 @@ addEventListener('resize', () => { canvasRect = null; });
 function menuPoint(e) {
   const r = canvasBox();
   game._web_menu_point((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  menuLit = true;
 }
 function setFiring(on) {
   if (firing === on) return;
@@ -265,6 +268,14 @@ const DEAD = 0.18, REPEAT = [350, 120], ACROSS = 0.9;   // seconds for the ship 
 const padKeys = [{ i: 0, sym: KEY.SPACE, on: false }, { i: 1, sym: KEY.ALT, on: false }, { i: 2, sym: KEY.CTRL, on: false }];
 const padDown = new Map();      // button -> held since before it may count again
 let repeatDir = null, repeatAt = 0, lastPad = 0;
+// The game opens a menu on its first line, which is only text (in the main
+// menu it can't even be seen), so A would do nothing. One step down lights
+// the first item; coming back from a game, the menu keeps the item last used.
+let menuLit = false, menuBackAt = 0;
+function menuBack(now) {
+  tapKey(KEY.BACKSPACE);
+  if (context === MENU) menuBackAt = now;
+}
 
 function readPad() {
   const pads = [...(window.fakePads || navigator.getGamepads?.() || [])].filter(Boolean);
@@ -295,6 +306,11 @@ function readPad() {
   return { x, y, a, b, c, start, select };
 }
 
+function padPressed() {
+  const p = readPad();
+  return !!p && (p.a || p.b || p.c || p.start || p.select);
+}
+
 function edge(name, now) {
   const was = padDown.get(name) || false;
   padDown.set(name, now);
@@ -304,11 +320,17 @@ function edge(name, now) {
 function pollPad(dt, now) {
   const p = readPad();
   if (!p) return;
-  if (p.a || p.b || p.c || p.start || p.select || Math.abs(p.x) > 0.5 || Math.abs(p.y) > 0.5) input.auto('pad');
+  const pressed = p.a || p.b || p.c || p.start || p.select || Math.abs(p.x) > 0.5 || Math.abs(p.y) > 0.5;
+  if (pressed) input.auto('pad');
   const inGame = context === GAME && alive && !nameWanted;
 
-  if (edge('start', p.start)) tapKey(KEY.BACKSPACE);
-  if (edge('select', p.select) && (inGame || context === PAUSED)) tapKey(KEY.P);
+  if (context === PAUSED) {
+    // any of them carries on (held fire doesn't count as a shot after it: releaseHeld)
+    if ([['start', p.start], ['select', p.select], ['a', p.a], ['b', p.b]].map(([name, down]) => edge(name, down)).some(Boolean)) tapKey(KEY.P);
+    return;
+  }
+  if (edge('start', p.start)) menuBack(now);
+  if (edge('select', p.select) && inGame) tapKey(KEY.P);
 
   if (inGame) {
     const x = Math.abs(p.x) > DEAD ? p.x : 0, y = Math.abs(p.y) > DEAD ? p.y : 0;
@@ -344,6 +366,20 @@ function pollPad(dt, now) {
   if (context !== MENU) return;
 
   // the menus: a press, then a repeat while the D-pad is held
+  if (menuBackAt && now - menuBackAt > 80) {
+    menuBackAt = 0;
+    menuLit = false;   // back out of a submenu, not into the game
+  }
+  // At once with a controller in use, else at its first press
+  if (!menuLit && (pressed || input.mode === 'pad')) {
+    menuLit = true;
+    tapKey(KEY.DOWN);
+    repeatDir = p.y < -0.5 ? KEY.UP : p.y > 0.5 ? KEY.DOWN : null;
+    repeatAt = now + REPEAT[0];
+    edge('a', p.a);
+    edge('b', p.b);
+    return;
+  }
   const dir = p.y < -0.5 ? KEY.UP : p.y > 0.5 ? KEY.DOWN : p.x < -0.5 ? KEY.LEFT : p.x > 0.5 ? KEY.RIGHT : null;
   if (dir && (dir !== repeatDir || now >= repeatAt)) {
     repeatAt = now + REPEAT[dir === repeatDir ? 1 : 0];
@@ -351,7 +387,7 @@ function pollPad(dt, now) {
   }
   repeatDir = dir;
   if (edge('a', p.a)) tapKey(KEY.ENTER);
-  if (edge('b', p.b)) tapKey(KEY.BACKSPACE);
+  if (edge('b', p.b)) menuBack(now);
 }
 
 function tick(now) {
@@ -384,6 +420,7 @@ function makeAudio() {
 async function play() {
   if (started) return;
   started = true;
+  if (padPressed()) input.auto('pad');   // started with a controller
   for (const b of [$('play'), $('play2')]) b.disabled = true;
   try { navigator.storage?.persist?.(); } catch {}
   // made here, inside the tap, so the browser lets it play

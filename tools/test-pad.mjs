@@ -42,22 +42,33 @@ let failed = 0;
 let checks = 0;
 async function check(name, fn) {
   checks++;
-  try { await fn(); console.log(`ok   ${name}`); }
+  const from = Date.now();
+  try { await fn(); console.log(`ok   ${name} (${((Date.now() - from) / 1000).toFixed(1)} s)`); }
   catch (e) {
     failed++;
     console.log(`FAIL ${name}: ${e.message.split('\n')[0]}`);
-    await car?.screenshot({ path: `${shots}fail-${checks}.png` }).catch(() => {});
+    await car.screenshot({ path: `${shots}fail-${checks}.png` }).catch(() => {});
   }
 }
 
-const carCtx = await browser.newContext({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1, hasTouch: true });
-// a Full member on the car, so Freedoom opens
-await carCtx.addInitScript(() => {
-  try { if (/5274/.test(location.host)) localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {}
-});
-const car = await carCtx.newPage();
-car.on('pageerror', e => console.log('car page error:', e.message));
-await car.goto(HUB);
+async function newCar() {
+  const ctx = await browser.newContext({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1, hasTouch: true });
+  // a Full member on the car, so Freedoom opens
+  await ctx.addInitScript(() => {
+    try { if (/5274/.test(location.host)) localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {}
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => console.log('car page error:', e.message));
+  await page.goto(HUB);
+  return page;
+}
+const car = await newCar();
+
+// The car's sheet opened, and the code on it
+async function showCode(car) {
+  await car.click('#padBtn');
+  return (await until(async () => (await car.textContent('#padCode')).match(/^\d{3} \d{3}$/)?.[0], 10000, 'code')).replace(' ', '');
+}
 
 // A phone page on the hub's origin running pad/link.js, its callbacks noted in window.pad
 async function phone(code) {
@@ -83,9 +94,142 @@ const padsIn = target => target.evaluate(() => [...navigator.getGamepads()].filt
 
 let code, p1, p2;
 
+// Checks with pages of their own, run beside the ones below, which follow one
+// car and its phones from step to step
+const apart = [
+check('a phone with its rotation locked: the controller on its side', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  const p = await ctx.newPage();
+  p.on('pageerror', e => console.log('phone page error:', e.message));
+  await p.goto(`${HUB}/pad/?demo=1#r=123456&l=en`);
+  await p.locator('#turn').waitFor({ state: 'visible', timeout: 10000 });
+  await p.screenshot({ path: `${shots}locked.png` });
+  await p.tap('#turn');
+  await p.waitForTimeout(400);
+  await p.screenshot({ path: `${shots}turned.png` });
+  const cdp = await ctx.newCDPSession(p);
+  const touch = (type, ...pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+  const mid = async sel => { const b = await p.locator(sel).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  // up on the controller is towards the screen's right edge, right is towards its bottom
+  const [x, y] = await mid('.controls:not([hidden]) .ls');
+  await touch('touchStart', [x, y]);
+  await touch('touchMove', [x + 60, y]);
+  let last = await p.evaluate(() => window.__pad.last);
+  if (last.axes[1] > -0.9 || Math.abs(last.axes[0]) > 0.1) throw new Error(`up gives ${last.axes}`);
+  await touch('touchMove', [x, y + 60]);
+  last = await p.evaluate(() => window.__pad.last);
+  if (last.axes[0] < 0.9 || Math.abs(last.axes[1]) > 0.1) throw new Error(`right gives ${last.axes}`);
+  await p.screenshot({ path: `${shots}turned-stick.png` });
+  // the knob is drawn under the thumb
+  const [kx, ky] = await mid('.controls:not([hidden]) .ls .knob');
+  if (Math.hypot(kx - x, ky - y - 60) > 6) throw new Error(`knob at ${kx},${ky}, thumb at ${x},${y + 60}`);
+  await touch('touchEnd');
+  const a = await mid('.controls:not([hidden]) .fb.a');
+  await touch('touchStart', a);
+  if (!((await p.evaluate(() => window.__pad.last)).buttons & 1)) throw new Error('A not pressed');
+  await touch('touchEnd');
+  await p.evaluate(() => window.__pad.hello({ layout: 'dpad' }));
+  const [dx, dy] = await mid('.dpad');
+  await touch('touchStart', [dx + 60, dy]);
+  if ((await p.evaluate(() => window.__pad.last)).buttons !== 1 << 12) throw new Error('D-pad up is not up');
+  await touch('touchEnd');
+  await p.tap('#more');
+  await p.screenshot({ path: `${shots}turned-menu.png` });
+  await p.tap('#invite');
+  if (await p.evaluate(() => window.__pad.invites) !== 1 || await p.isVisible('#sheet')) throw new Error('Show code did nothing');
+  await ctx.close();
+}),
+check('a game that wants a controller offers the phone when there is none', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1, hasTouch: true });
+  const c = await ctx.newPage();
+  await c.goto(HUB);
+  await c.waitForSelector('#grid .card');
+  await c.evaluate(() => document.querySelector('#grid .card[data-app="keen1"]').click());
+  await c.waitForSelector('#padOffer', { state: 'visible', timeout: 15000 });
+  await c.screenshot({ path: `${shots}offer.png` });
+  await c.click('#padOfferGo');
+  await until(async () => /^\d{3} \d{3}$/.test(await c.textContent('#padCode')), 10000, 'code');
+  if (await c.isVisible('#padOffer')) throw new Error('the note stayed');
+  await c.click('#padClose');
+  await c.click('#home');
+  // a touch game says nothing
+  await c.evaluate(() => document.querySelector('#grid .card[data-app="breakout"]').click());
+  await c.waitForSelector('#loading', { state: 'hidden' });
+  await c.waitForTimeout(500);
+  if (await c.isVisible('#padOffer')) throw new Error('offered over a touch game');
+  await ctx.close();
+}),
+check('Freedoom (an SDL engine) plays with the phone', async () => {
+  const car = await newCar();
+  const p1 = await phone(await showCode(car));
+  await until(async () => (await p1.status()) === 'connected', 15000, 'connected');
+  await car.click('#padClose');
+  await car.evaluate(() => document.querySelector('#grid .card[data-app="doom"]').click());
+  const frame = await until(async () => car.frames().find(f => f !== car.mainFrame() && f.url().includes('/doom/')), 10000, 'Freedoom frame');
+  await frame.waitForLoadState('load');
+  const hold = async (b, ms = 150) => { await p1.send({ buttons: 1 << b, axes: [0, 0, 0, 0] }); await sleep(ms); await p1.send({ buttons: 0, axes: [0, 0, 0, 0] }); await sleep(500); };
+  // the game list, by phone: the first press lights a game, the next starts the lit one
+  await sleep(1000);
+  await hold(0);
+  const lit = await frame.evaluate(() => document.activeElement?.textContent || '');
+  if (!/Phase 1|Continue/.test(lit)) throw new Error(`first press lit "${lit.trim().slice(0, 40)}"`);
+  await hold(0);
+  await frame.locator('#fps').filter({ hasText: /fps/ }).waitFor({ timeout: 90000 });
+  const canvas = frame.locator('#canvas');
+  const title = await canvas.screenshot();
+  // fire (the right face button: this page maps by position) opens the menu
+  // and picks New Game, the episode and the skill
+  for (let i = 0; i < 4; i++) await hold(1);
+  await sleep(1500);   // the screen melts into the level
+  const level = await canvas.screenshot();
+  if (level.equals(title)) throw new Error('phone input did nothing');
+  // left stick forward walks
+  await p1.send({ buttons: 0, axes: [0, -1, 0, 0] });
+  await sleep(1200);
+  await p1.send({ buttons: 0, axes: [0, 0, 0, 0] });
+  if ((await canvas.screenshot()).equals(level)) throw new Error('walking forward changed nothing');
+  await car.screenshot({ path: `${shots}doom.png` });
+  await car.click('#home');
+  await until(() => car.isHidden('#runner'), 5000, 'closed');
+}),
+check('the real phone page: scan link, connect, thumb on A', async () => {
+  const car = await newCar();
+  const code = await showCode(car);
+  const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  const p = await ctx.newPage();
+  p.on('pageerror', e => console.log('phone page error:', e.message));
+  await p.goto(`${HUB}/pad/#r=${code}&l=en`);
+  const a = p.locator('.controls:not([hidden]) .btn.fb.a');
+  await a.waitFor({ state: 'visible', timeout: 20000 });
+  await until(() => p.evaluate(() => /P\d/.test(document.body.innerText)), 15000, 'player chip');
+  await car.click('#padClose');   // or A would only close the sheet
+  const box = await a.boundingBox();
+  const cdp = await ctx.newCDPSession(p);
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+  const mine = async () => (await padsIn(car)).find(x => /Phone gamepad 1 /.test(x.id));
+  await until(async () => (await mine())?.b[0] === '1', 3000, 'A held on the car');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await until(async () => (await mine())?.b[0] === '0', 3000, 'A let go on the car');
+  await p.screenshot({ path: `${shots}phone.png` });
+
+  // the code scanned again opens a second tab: the same player, and the first tab stops
+  const chip = q => q.evaluate(() => document.getElementById('st-player').textContent);
+  const player = await chip(p);
+  const p2nd = await ctx.newPage();
+  await p2nd.goto(`${HUB}/pad/#r=${code}&l=en`);
+  await until(() => p2nd.isVisible('#pad'), 20000, 'second tab connected');
+  await until(async () => (await chip(p2nd)) === player, 5000, `${player} in the second tab`);
+  await until(() => p.isVisible('#join-error'), 10000, 'the first tab stopping');
+  if (!/another tab/.test(await p.textContent('#join-error'))) throw new Error(await p.textContent('#join-error'));
+  await sleep(3000);
+  if (!(await p2nd.isVisible('#pad')) || await p2nd.isVisible('#reconnect')) throw new Error('the tabs fight over the car');
+  await ctx.close();
+}),
+];
+
 await check('car shows a code and QR on Phone controller', async () => {
-  await car.click('#padBtn');
-  code = (await until(async () => (await car.textContent('#padCode')).match(/^\d{3} \d{3}$/)?.[0], 10000, 'code')).replace(' ', '');
+  code = await showCode(car);
   await until(() => car.$('#padQr img, #padQr canvas'), 5000, 'QR');
   const link = await car.getAttribute('#padQr a', 'href');
   if (!link.includes(`/pad/#r=${code}`)) throw new Error(`QR link ${link}`);
@@ -101,15 +245,27 @@ await check('phone joins as player 1', async () => {
   await until(() => p1.page.evaluate(() => window.pad.rtt != null), 5000, 'rtt');
 });
 
+await check('A on the phone closes the sheet, and that press goes no further', async () => {
+  if (!/Press A/.test(await car.textContent('#padEmpty'))) throw new Error('no word on how to start');
+  await p1.send({ buttons: 1, axes: [0, 0, 0, 0] });
+  await until(() => car.isHidden('#padSheet'), 3000, 'sheet closed');
+  await sleep(300);
+  if ((await padsIn(car)).some(p => p.b.includes('1'))) throw new Error('the press reached the hub');
+  await p1.send({ buttons: 0, axes: [0, 0, 0, 0] });
+  await sleep(200);
+  if (!(await car.isHidden('#runner'))) throw new Error('it opened an app');
+});
+
 await check('car hub sees a standard gamepad that follows the phone', async () => {
   // like a real controller in Chrome, it shows up in a page at its first press there
   await sleep(500);
   if ((await padsIn(car)).length) throw new Error('pad listed before any press');
   const t0 = Date.now();
-  await p1.send({ buttons: 1 | (1 << 7), axes: [0.5, -1, 0, 0], lt: 0, rt: 1 });
-  await until(async () => (await padsIn(car))[0]?.b.startsWith('10000001'), 3000, 'A and RT pressed');
+  await p1.send({ buttons: 1 << 6 | 1 << 7, axes: [0.5, -1, 0, 0], lt: 1, rt: 1 });
+  await until(async () => (await padsIn(car))[0]?.b.startsWith('00000011'), 3000, 'LT and RT pressed');
   const [after] = await padsIn(car);
   if (after.mapping !== 'standard' || after.index !== 0) throw new Error(JSON.stringify(after));
+  if (/[xwhmrv]/.test(after.id[10])) throw new Error(`SDL would take "${after.id}" for a desktop driver's pad (phonepad.js)`);
   if (after.a[0] !== 0.5 || after.a[1] !== -1) throw new Error(`axes ${after.a}`);
   console.log(`     press seen on the car after ${Date.now() - t0} ms (local)`);
   await p1.send({ buttons: 0, axes: [0, 0, 0, 0] });
@@ -117,8 +273,8 @@ await check('car hub sees a standard gamepad that follows the phone', async () =
 });
 
 await check('phone D-pad moves the hub focus', async () => {
-  await car.click('#padClose');
-  const before = await car.evaluate(() => document.activeElement?.className);
+  const at = () => car.evaluate(() => { const n = document.activeElement; return `${n?.closest('.shelf')?.dataset.shelf}/${n?.dataset.app}`; });
+  const before = await at();
   for (let i = 0; i < 2; i++) {
     await p1.send({ buttons: 1 << 13, axes: [0, 0, 0, 0] });
     await sleep(120);
@@ -126,8 +282,22 @@ await check('phone D-pad moves the hub focus', async () => {
     await sleep(200);
   }
   await until(() => car.evaluate(() => !!document.activeElement?.closest('main')), 3000, 'focus in the app list');
-  const after = await car.evaluate(() => document.activeElement?.className);
-  if (after === before) throw new Error('focus did not move');
+  if (await at() === before) throw new Error('focus did not move');
+});
+
+const press = async (p, ...bits) => {
+  await p.send({ buttons: bits.reduce((b, i) => b | 1 << i, 0), axes: [0, 0, 0, 0] });
+  await sleep(150);
+  await p.send({ buttons: 0, axes: [0, 0, 0, 0] });
+  await sleep(150);
+};
+const chip = () => car.evaluate(() => document.querySelector('#filters [aria-pressed="true"]').textContent);
+
+await check('shoulder buttons go through the categories', async () => {
+  await press(p1, 5);
+  if (await chip() !== 'Games') throw new Error(`RB picked ${await chip()}`);
+  await press(p1, 4);
+  if (await chip() !== 'All') throw new Error(`LB picked ${await chip()}`);
 });
 
 await check('open app gets the pad in its frame; phone is told the app', async () => {
@@ -141,6 +311,29 @@ await check('open app gets the pad in its frame; phone is told the app', async (
   await until(async () => (await padsIn(frame))[0]?.b.startsWith('1'), 3000, 'A in frame');
   if (await frame.evaluate(() => window.connects) !== 1) throw new Error('no gamepadconnected in the app');
   await p1.send({ buttons: 0, axes: [0, 0, 0, 0] });
+  await until(() => p1.page.evaluate(() => window.pad.hello?.app === 'Brick Breaker'), 5000, 'app name on phone');
+});
+
+await check('"Add a player" on the phone shows the code over the open app', async () => {
+  await p1.page.evaluate(() => window.pad.link.invite());
+  await until(() => car.isVisible('#padSheet'), 3000, 'sheet');
+  await until(async () => /^\d{3} \d{3}$/.test(await car.textContent('#padCode')), 5000, 'code');
+  if (await car.isHidden('#runner')) throw new Error('the app was closed');
+  await car.screenshot({ path: `${shots}invite.png` });
+  await press(p1, 0);
+  await until(() => car.isHidden('#padSheet'), 3000, 'sheet closed');
+  if (await car.evaluate(() => document.activeElement?.id) !== 'frame') throw new Error('the app did not get the keys back');
+});
+
+await check('Select and Start held close the app; tapped, they do not', async () => {
+  await press(p1, 8, 9);
+  await sleep(300);
+  if (await car.isHidden('#runner')) throw new Error('a tap closed it');
+  await p1.send({ buttons: 1 << 8 | 1 << 9, axes: [0, 0, 0, 0] });
+  await until(() => car.isHidden('#runner'), 4000, 'runner hidden');
+  await p1.send({ buttons: 0, axes: [0, 0, 0, 0] });
+  await car.evaluate(() => document.querySelector('#grid .card[data-app="breakout"]').click());
+  await until(() => car.isVisible('#runner'), 3000, 'the app again');
   await until(() => p1.page.evaluate(() => window.pad.hello?.app === 'Brick Breaker'), 5000, 'app name on phone');
 });
 
@@ -175,64 +368,28 @@ await check('a phone that vanishes mid-press lets go', async () => {
   await until(async () => !(await padsIn(car)).some(p => p.b.includes('1')), 3000, 'X let go');
 });
 
-await check('phone comes back after the car page reloads, same player', async () => {
+await check('phones come back after the car page reloads, each the same player', async () => {
+  await car.click('#padBtn');
+  // the phone that vanished keeps its place for a minute, so this one is not always player 2
+  const other = await phone(code);
+  await until(async () => (await other.status()) === 'connected', 15000, 'connected');
+  const was = await other.page.evaluate(() => window.pad.hello.slot);
+  await car.click('#padClose');
+  // the first phone is held back, so the other is the first to be answered
+  await p1.ctx.setOffline(true);
   await car.reload();
-  await until(async () => (await p1.status()) === 'connected' && (await p1.page.evaluate(() => window.pad.statuses.includes('reconnecting'))), 30000, 'reconnected');
-  const hello = await p1.page.evaluate(() => window.pad.hello);
-  if (hello?.slot !== 0) throw new Error(JSON.stringify(hello));
+  const back = async p => (await p.status()) === 'connected' && (await p.page.evaluate(() => window.pad.statuses.includes('reconnecting')));
+  await until(() => back(other), 30000, 'the other phone reconnected');
+  await p1.ctx.setOffline(false);
+  await until(() => back(p1), 40000, 'reconnected');
+  for (const [p, slot] of [[p1, 0], [other, was]]) {
+    const hello = await p.page.evaluate(() => window.pad.hello);
+    if (hello?.slot !== slot) throw new Error(`player ${slot + 1} came back as ${JSON.stringify(hello)}`);
+  }
+  await other.page.evaluate(() => window.pad.link.close());
   await p1.send({ buttons: 1, axes: [0, 0, 0, 0] });
   await p1.send({ buttons: 0, axes: [0, 0, 0, 0] });
   await until(async () => (await padsIn(car)).length >= 1, 5000, 'pad after reload');
-});
-
-await check('Freedoom (an SDL engine) plays with the phone', async () => {
-  await car.evaluate(() => document.querySelector('#grid .card[data-app="doom"]').click());
-  const frame = await until(async () => car.frames().find(f => f !== car.mainFrame() && f.url().includes('/doom/')), 10000, 'Freedoom frame');
-  await frame.waitForLoadState('load');
-  const hold = async (b, ms = 150) => { await p1.send({ buttons: 1 << b, axes: [0, 0, 0, 0] }); await sleep(ms); await p1.send({ buttons: 0, axes: [0, 0, 0, 0] }); await sleep(500); };
-  // the game list, by phone: the first press lights a game, the next starts the lit one
-  await sleep(1000);
-  await hold(0);
-  const lit = await frame.evaluate(() => document.activeElement?.textContent || '');
-  if (!/Phase 1|Continue/.test(lit)) throw new Error(`first press lit "${lit.trim().slice(0, 40)}"`);
-  await hold(0);
-  await frame.locator('#fps').filter({ hasText: /fps/ }).waitFor({ timeout: 90000 });
-  const canvas = frame.locator('#canvas');
-  const title = await canvas.screenshot();
-  // fire (the right face button: this page maps by position) opens the menu
-  // and picks New Game, the episode and the skill
-  for (let i = 0; i < 4; i++) await hold(1);
-  await sleep(1500);   // the screen melts into the level
-  const level = await canvas.screenshot();
-  if (level.equals(title)) throw new Error('phone input did nothing');
-  // left stick forward walks
-  await p1.send({ buttons: 0, axes: [0, -1, 0, 0] });
-  await sleep(1200);
-  await p1.send({ buttons: 0, axes: [0, 0, 0, 0] });
-  if ((await canvas.screenshot()).equals(level)) throw new Error('walking forward changed nothing');
-  await car.screenshot({ path: `${shots}doom.png` });
-  await car.click('#home');
-  await until(() => car.isHidden('#runner'), 5000, 'closed');
-});
-
-await check('the real phone page: scan link, connect, thumb on A', async () => {
-  const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
-  const p = await ctx.newPage();
-  p.on('pageerror', e => console.log('phone page error:', e.message));
-  await p.goto(`${HUB}/pad/#r=${code}&l=en`);
-  const a = p.locator('.controls:not([hidden]) .btn.fb.a');
-  await a.waitFor({ state: 'visible', timeout: 20000 });
-  await until(() => p.evaluate(() => /P\d/.test(document.body.innerText)), 15000, 'player chip');
-  const box = await a.boundingBox();
-  const cdp = await ctx.newCDPSession(p);
-  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
-  const mine = async () => (await padsIn(car)).find(x => /Phone controller [2-4] /.test(x.id));
-  await until(async () => (await mine())?.b[0] === '1', 3000, 'A held on the car');
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await until(async () => (await mine())?.b[0] === '0', 3000, 'A let go on the car');
-  await p.screenshot({ path: `${shots}phone.png` });
-  await ctx.close();
 });
 
 await check('a wrong code is refused', async () => {
@@ -241,6 +398,7 @@ await check('a wrong code is refused', async () => {
   await bad.ctx.close();
 });
 
+await Promise.all(apart);
 await browser.close();
 stop();
 console.log(failed ? `${failed} failed` : 'all passed');

@@ -384,7 +384,13 @@ $('names').append(...LANGS.map(([code, name]) => new Option(name, code)));
 
 $('dailyTab').addEventListener('click', () => { if (dex) setMode('daily'); });
 $('freeTab').addEventListener('click', () => { if (dex) setMode('free'); });
-$('newGame').addEventListener('click', () => { newFree(Number($('minGen').value), Number($('maxGen').value)); $('error').textContent = ''; render(); });
+$('newGame').addEventListener('click', () => {
+  // giving up a game still tells what it was
+  const was = game.guesses.length && !over() ? nameOf(game.secret) : '';
+  newFree(Number($('minGen').value), Number($('maxGen').value));
+  $('error').textContent = was && `That one was ${was}. Here's a new one.`;
+  render();
+});
 $('again').addEventListener('click', () => { newFree(game.min, game.max); render(); });
 $('names').addEventListener('change', e => setNames(e.target.value));
 $('infoOn').checked = store.get('info', true);

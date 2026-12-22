@@ -12,7 +12,7 @@
 // order (a late state is worse than a lost one), and "ctl", ordinary JSON
 // messages both ways:
 //   car -> phone: hello { slot, color, app, layout }, ping { id }, rtt { ms }, rumble { ms, strong, weak }, kick
-//   phone -> car: hello { name, ua }, pong { id }, home, bye
+//   phone -> car: hello { name, ua }, pong { id }, home, invite, bye
 
 import { api, encode, gathered, iceConfig, rid } from '../padwire.js';
 
@@ -23,6 +23,7 @@ const POLL = 700;              // ms between looks for the answer
 const HOT = 50;                // ms between sends while the controls move
 const IDLE = 250;              // ms between sends while they're still
 const SETTLE = 500;            // ms after a change that it keeps sending fast, so a lost release can't stick
+const RESUME = 2500;           // ms for the car to be heard from once the phone is back from its lock screen
 
 export function deviceName() {
   const ua = navigator.userAgent;
@@ -33,18 +34,34 @@ export function deviceName() {
   return /Android/.test(ua) ? 'Android phone' : 'Phone';
 }
 
+// The same phone keeps its id for as long as the car keeps its code, so it
+// gets its player number back, also when the code is scanned again: that opens
+// a new tab, which would otherwise be a second player beside the first.
+function phoneId(code) {
+  try {
+    const kept = JSON.parse(localStorage.getItem('pad.id'));
+    if (kept?.room === code && /^[\w-]{16,40}$/.test(kept.id)) return kept.id;
+  } catch {}
+  const id = rid(18);
+  try { localStorage.setItem('pad.id', JSON.stringify({ room: code, id })); } catch {}
+  return id;
+}
+
 export function connectPad(code, cb = {}) {
   const status = (s, info = {}) => { try { cb.onStatus?.(s, info); } catch (e) { console.error(e); } };
-  const link = { send() {}, home() {}, close() {} };
+  const link = { send() {}, home() {}, invite() {}, close() {} };
   if (!('RTCPeerConnection' in window)) { setTimeout(() => status('failed', { reason: 'nortc' })); return link; }
 
-  // the same phone keeps its id for the tab's life, so the car gives it back its player number
-  let id = sessionStorage.getItem('pad.id');
-  if (!id) { id = rid(18); sessionStorage.setItem('pad.id', id); }
+  const id = phoneId(code);
+  // The tab that connected last is this phone's controller. An older one, which
+  // the car has just let go of, stops rather than taking it back in turns.
+  const tab = rid(8);
+  try { localStorage.setItem('pad.tab', tab); } catch {}
+  const replaced = () => { try { return (localStorage.getItem('pad.tab') || tab) !== tab; } catch { return false; } };
 
   let pc = null, padCh = null, ctl = null, from = 0, alive = true, connected = false, ever = false;
   let tries = 0, failingSince = 0, retryTimer = 0, gen = 0, ice = null;
-  let state = { buttons: 0, axes: [0, 0, 0, 0], lt: 0, rt: 0 }, seq = 0, lastSent = 0, hotUntil = 0;
+  let state = { buttons: 0, axes: [0, 0, 0, 0], lt: 0, rt: 0 }, seq = 0, lastSent = 0, hotUntil = 0, heard = 0;
 
   const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -58,6 +75,7 @@ export function connectPad(code, cb = {}) {
   function retry() {
     if (!alive) return;
     teardown();
+    if (replaced()) { alive = false; status('closed', { reason: 'moved' }); return; }
     failingSince ||= Date.now();
     if (Date.now() - failingSince > GIVE_UP) { alive = false; status('failed', { reason: 'network' }); return; }
     status(ever ? 'reconnecting' : 'joining');
@@ -137,6 +155,7 @@ export function connectPad(code, cb = {}) {
   }
 
   function onCtl(text) {
+    heard = performance.now();
     let m;
     try { m = JSON.parse(text); } catch { return; }
     if (m.t === 'ping') ctl?.send(JSON.stringify({ t: 'pong', id: m.id }));
@@ -173,6 +192,7 @@ export function connectPad(code, cb = {}) {
     push(true);
   };
   link.home = () => { try { ctl?.send(JSON.stringify({ t: 'home' })); } catch {} };
+  link.invite = () => { try { ctl?.send(JSON.stringify({ t: 'invite' })); } catch {} };
   link.close = () => {
     if (!alive) return;
     alive = false;
@@ -187,9 +207,15 @@ export function connectPad(code, cb = {}) {
     status('closed', { reason: 'left' });
   };
 
-  // a phone back from its lock screen tries again at once
+  // A phone back from its lock screen tries again at once. Its connection can
+  // look fine and be dead, and the browser takes some ten seconds to say so:
+  // the car speaks every second, so if nothing comes it's dead.
+  const again = () => { tries = 0; if (replaced()) retry(); else attempt(); };
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && alive && !connected && ever) { tries = 0; attempt(); }
+    if (document.visibilityState !== 'visible' || !alive || !ever) return;
+    if (!connected) { again(); return; }
+    const back = performance.now();
+    setTimeout(() => { if (alive && connected && heard < back && document.visibilityState === 'visible') again(); }, RESUME);
   });
 
   attempt();

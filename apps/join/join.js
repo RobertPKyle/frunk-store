@@ -14,7 +14,7 @@ import { base64, cancelled, findWallets, short, walletLinks } from '../_shared/w
 
 const $ = id => document.getElementById(id);
 const PASS = 'frunk.phone';
-const HUB = location.hostname === '127.0.0.1' ? 'http://localhost:5173' : 'https://frunk.store';
+const HUB = location.hostname === '127.0.0.1' ? `http://localhost:${Number(location.port) - 1}` : 'https://frunk.store';
 const params = new URLSearchParams(location.search);
 let link = params.get('link');      // null once its screen is open
 const count = n => Math.ceil(n).toLocaleString('en-US');
@@ -263,12 +263,22 @@ async function start() {
     if (pass) await showMember();
     else showPlans();
   } catch (e) {
-    if (pass && !e.status) { say(e.message); return; }
+    // No answer, which isn't a no. The plans would offer a member, or someone
+    // back from paying, to pay a second time, so they get to ask again instead.
+    const paid = params.get('done');
+    if ((pass || paid) && (!e.status || e.status === 409 || e.status === 429 || e.status === 503)) {
+      const why = !e.status ? 'No connection.' : e.status === 409 ? 'The payment hasn\'t gone through yet.' : e.message;
+      say(paid ? `${why} You don't need to pay again: this page picks up where it stopped.` : why);
+      $('retry').hidden = false;
+      return;
+    }
     showPlans();
     say(e.message);
   }
 }
 start();
+$('retry').onclick = () => location.reload();
+addEventListener('online', () => { if (!$('retry').hidden) location.reload(); });
 // Back from a wallet app or Stripe's page with the browser's back button,
 // where the page is as it was left
 addEventListener('pageshow', e => { if (e.persisted) location.reload(); });

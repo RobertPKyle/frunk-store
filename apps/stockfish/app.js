@@ -14,7 +14,7 @@ const SETUP_KEY = 'frunk.stockfish.setup';
 const FILES = 'abcdefgh';
 const TIME_LIMIT = 4000;   // ms, for any one search
 const MIN_REPLY = 400;     // ms, so an instant reply is still seen happening
-const START_LIMIT = 30000; // ms for the engine to start
+const START_LIMIT = 30000; // ms for the engine to start, counted from the last of its download to arrive
 const GRACE = 15000;       // ms past the time limit before giving up on it
 
 const LEVELS = [
@@ -42,14 +42,20 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 
 let worker = null;
 let started = null;    // promise: the engine answered and is ready
-let waiting = null;    // { prefix, done, fail, timer }: the one reply expected
+let ready = false;     // it has answered at least once on this page
+let loaded = null;     // percent of it downloaded, until it's ready
+let waiting = null;    // { prefix, done, fail, timer, extend }: the one reply expected
 let current = null;    // the search under way
 let line = Promise.resolve();   // searches run one at a time
 
 function expect(prefix, ms) {
   return new Promise((done, fail) => {
-    const timer = setTimeout(() => fail(new Error('no reply from the engine')), ms);
-    waiting = { prefix, done, fail, timer };
+    const job = waiting = { prefix, done, fail };
+    job.extend = () => {
+      clearTimeout(job.timer);
+      job.timer = setTimeout(() => fail(new Error('no reply from the engine')), ms);
+    };
+    job.extend();
   });
 }
 
@@ -57,6 +63,7 @@ function stopEngine() {
   worker?.terminate();
   worker = null;
   started = null;
+  loaded = null;
   if (waiting) { clearTimeout(waiting.timer); waiting.fail(new Error('engine stopped')); waiting = null; }
 }
 
@@ -73,16 +80,45 @@ function startEngine() {
     }
   };
   worker.onerror = () => stopEngine();
+  // The engine tells of its download (1.8 MB) on this port. A weak signal can
+  // take minutes over it, so the wait is shown, and it only counts as failed
+  // once nothing more arrives.
+  const { port1, port2 } = new MessageChannel();
+  loaded = 0;
+  port1.onmessage = e => {
+    const percent = Math.floor(e.data.percent * 100);
+    if (loaded === null) return;   // it already runs, or was stopped
+    waiting?.extend();
+    if (percent === loaded) return;
+    loaded = percent;
+    showStatus();
+  };
+  worker.postMessage({ progressPort: port2 }, [port2]);
   const opening = expect('uciok', START_LIMIT);
   worker.postMessage('uci');
   started = opening.then(() => {
-    const ready = expect('readyok', START_LIMIT);
+    const answer = expect('readyok', START_LIMIT);
     worker.postMessage('setoption name Hash value 16');
     worker.postMessage('isready');
-    return ready;
+    return answer;
+  }).then(() => {
+    loaded = null;
+    showStatus();
+    if (!ready) keepOffline();
+    ready = true;
   });
   started.catch(stopEngine);
   return started;
+}
+
+// The worker's own downloads never show in the page's list of files, so the
+// service worker is told about them, and the app opens offline after one
+// visit. Not before the engine runs: a second download of it at the same time
+// would halve a weak connection.
+function keepOffline() {
+  navigator.serviceWorker?.ready.then(reg => {
+    reg.active?.postMessage({ frunk: 'cache', urls: [ENGINE, WASM].map(u => new URL(u, location.href).href) });
+  }).catch(() => {});
 }
 
 // The move for this position, or null if the search was called off
@@ -188,24 +224,35 @@ function renderMoves() {
   movesEl.scrollTop = movesEl.scrollHeight;
 }
 
+function showStatus() {
+  const over = result();
+  if (failed) statusEl.textContent = ready ? "Stockfish didn't answer." : "Couldn't load Stockfish. Check the connection.";
+  else if (over) statusEl.textContent = over;
+  else if ((thinking || hinting) && loaded !== null) statusEl.textContent = `Loading Stockfish… ${loaded}%`;
+  else if (thinking) statusEl.textContent = 'Stockfish is thinking…';
+  else if (hinting) statusEl.textContent = 'Looking for a good move…';
+  else statusEl.textContent = game.inCheck() ? 'Check! Your move.' : 'Your move.';
+  newBtn.classList.toggle('primary', !!over);
+}
+
 function render() {
   renderBoard();
   renderMoves();
   subEl.textContent = `Level ${level + 1}, ${LEVELS[level].name}. You are ${colorName(you)}.`;
-  const over = result();
-  if (failed) statusEl.textContent = "Stockfish didn't answer.";
-  else if (over) statusEl.textContent = over;
-  else if (thinking) statusEl.textContent = 'Stockfish is thinking…';
-  else if (hinting) statusEl.textContent = 'Looking for a good move…';
-  else statusEl.textContent = game.inCheck() ? 'Check! Your move.' : 'Your move.';
+  showStatus();
   hintBtn.disabled = !yourTurn() || hinting || failed;
   backBtn.disabled = game.history().length < (you === 'w' ? 1 : 2);
   retryBtn.hidden = !failed;
-  newBtn.classList.toggle('primary', !!over);
 }
 
 function saveGame() {
   save(GAME_KEY, { moves: uciMoves(), you, level });
+}
+
+function select(sq) {
+  selected = sq;
+  targets = new Map();
+  for (const m of game.moves({ square: sq, verbose: true })) targets.set(m.to, [...(targets.get(m.to) || []), m]);
 }
 
 function clearSelection() {
@@ -261,8 +308,8 @@ function moveTo(square) {
   reply();
 }
 
-boardEl.addEventListener('click', e => {
-  const choice = e.target.closest('[data-promote]');
+function tap(target) {
+  const choice = target.closest('[data-promote]');
   if (picking) {
     const { from, to } = picking;
     picking = null;
@@ -275,20 +322,61 @@ boardEl.addEventListener('click', e => {
     return;
   }
   if (!yourTurn() || thinking || failed) return;
-  const cell = e.target.closest('.sq');
+  const cell = target.closest('.sq');
   if (!cell) return;
   const sq = cell.dataset.sq;
   if (selected && targets.has(sq)) { moveTo(sq); return; }
   const piece = game.get(sq);
-  if (sq !== selected && piece?.color === you) {
-    selected = sq;
-    targets = new Map();
-    for (const m of game.moves({ square: sq, verbose: true })) targets.set(m.to, [...(targets.get(m.to) || []), m]);
-  } else {
-    clearSelection();
-  }
+  if (sq !== selected && piece?.color === you) select(sq);
+  else clearSelection();
   render();
+}
+
+// A move is two taps, or the piece dragged to its square. Taps are told from
+// the press itself, as Chrome drops the click of a tap that comes right after
+// a quick drag.
+let press = null;   // { id, target, x, y, el }: the finger down on the board, and the piece once it's lifted
+const holds = target => {
+  const sq = !picking && yourTurn() && !thinking && !failed && target.closest('.sq')?.dataset.sq;
+  return sq && game.get(sq)?.color === you ? sq : null;
+};
+boardEl.addEventListener('pointerdown', e => {
+  if (press?.el || e.button > 0) return;
+  press = { id: e.pointerId, target: e.target, x: e.clientX, y: e.clientY, el: null };
 });
+boardEl.addEventListener('pointermove', e => {
+  if (press?.id !== e.pointerId) return;
+  const dx = e.clientX - press.x, dy = e.clientY - press.y;
+  if (!press.el) {
+    const sq = dx * dx + dy * dy >= 100 && holds(press.target);
+    if (!sq) return;
+    boardEl.setPointerCapture(e.pointerId);
+    select(sq);
+    render();
+    const cell = boardEl.querySelector(`[data-sq="${sq}"]`);
+    cell.classList.add('lift');
+    press.el = cell.querySelector('svg');
+  }
+  // a little larger, to show around the finger
+  press.el.style.transform = `translate(${dx}px, ${dy}px) scale(1.25)`;
+});
+boardEl.addEventListener('pointerup', e => {
+  if (press?.id !== e.pointerId) return;
+  const { target, el } = press;
+  press = null;
+  if (!el) { tap(target); return; }
+  const to = document.elementFromPoint(e.clientX, e.clientY)?.closest('.sq')?.dataset.sq;
+  if (targets.has(to)) moveTo(to);
+  else render();   // back on its square, its moves still marked
+});
+boardEl.addEventListener('pointercancel', e => {
+  if (press?.id !== e.pointerId) return;
+  const lifted = press.el;
+  press = null;
+  if (lifted) render();
+});
+// the promotion picker's buttons by keyboard: a click with no press
+boardEl.addEventListener('click', e => { if (!e.detail) tap(e.target); });
 
 hintBtn.addEventListener('click', async () => {
   if (!yourTurn() || hinting) return;
@@ -391,12 +479,6 @@ function resume() {
 const setup = load(SETUP_KEY);
 if (LEVELS[setup?.level]) chosenLevel = setup.level;
 if (['w', 'r', 'b'].includes(setup?.color)) chosenColor = setup.color;
-
-// The worker's own downloads never show in the page's list of files, so the
-// service worker is told about them, and the app opens offline after one visit
-navigator.serviceWorker?.ready.then(reg => {
-  reg.active?.postMessage({ frunk: 'cache', urls: [ENGINE, WASM].map(u => new URL(u, location.href).href) });
-}).catch(() => {});
 
 if (resume()) {
   if (game.turn() !== you && !game.isGameOver()) reply();

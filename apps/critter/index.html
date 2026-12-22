@@ -61,7 +61,9 @@
   .hold.down { background: rgba(255, 194, 61, .7); color: #221703; }
   #alt { left: 8px; top: 38%; }
   #special { right: 8px; top: 38%; }
-  #over { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); display: flex; gap: 12px; }
+  /* below the game's own "Game over" lines */
+  #over { position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); display: flex; gap: 12px; white-space: nowrap; }
+  #resumeBtn { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); white-space: nowrap; }
   @media (max-width: 640px) {
     .bar .btn { padding: 8px 10px; }
     .hero img { width: 60px; height: 60px; }
@@ -95,7 +97,7 @@
       <tr><td>Main weapon</td><td>Fires while your finger is down</td><td>A (hold)</td></tr>
       <tr><td>Second weapon</td><td>Alt (hold)</td><td>B (hold)</td></tr>
       <tr><td>Third weapon</td><td>Special (hold)</td><td>X (hold)</td></tr>
-      <tr><td>Pause</td><td>Pause</td><td>Select</td></tr>
+      <tr><td>Pause</td><td>Pause</td><td>Select; any button carries on</td></tr>
       <tr><td>Menu</td><td>Menu</td><td>Start</td></tr>
       <tr><td>In the menus</td><td>Tap an item</td><td>D-pad, A to choose, B to go back</td></tr>
     </table>
@@ -144,6 +146,7 @@
     <div id="touch" hidden></div>
     <button class="hold" id="alt" type="button" hidden>Alt</button>
     <button class="hold" id="special" type="button" hidden>Special</button>
+    <button class="btn primary" id="resumeBtn" type="button" hidden>Paused. Carry on</button>
     <div id="over" hidden>
       <button class="btn primary" id="againBtn" type="button">Play again</button>
       <button class="btn" id="overMenuBtn" type="button">Menu</button>

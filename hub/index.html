@@ -286,6 +286,7 @@
       <p class="splash-tagline"></p>
       <span class="spinner"></span>
       <p id="slowLoad" class="slow-load" data-i18n="slowLoad" hidden>Still loading. A weak signal can make this slow.</p>
+      <button id="slowRetry" class="ghost slow-retry" type="button" data-i18n="slowRetry" hidden>Try again</button>
     </div>
   </div>
   <button id="home" class="home" aria-label="Back to apps" data-i18n-label="homeLabel" data-i18n="home">‹ Apps</button>
@@ -310,6 +311,13 @@
       </div>
     </div>
   </div>
+</div>
+<!-- Over a game that wants a controller when there's none (padlink.js) -->
+<div id="padOffer" class="pad-offer" role="status" hidden>
+  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18" cy="13.5" r=".6" fill="currentColor"/></svg>
+  <p data-i18n="padOffer">No controller? Use your phone.</p>
+  <button id="padOfferGo" class="pad-promo-go" type="button" data-i18n="padPromoGo">Connect a phone</button>
+  <button id="padOfferHide" class="pad-promo-hide" type="button" aria-label="Hide" data-i18n-label="padPromoHide">×</button>
 </div>
 <p id="padToast" class="pad-toast" role="status" hidden></p>
 

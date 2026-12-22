@@ -180,7 +180,8 @@
   .bids { flex: 1; display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 4px; }
   .bids .act { min-width: 0; padding: 4px 2px; }
 
-  #hand { position: relative; height: calc(var(--cw) * 1.4 + var(--cw) * .26); }
+  /* isolated, or the cards' own z-index (up to 13) would lift them over the sheets */
+  #hand { position: relative; isolation: isolate; height: calc(var(--cw) * 1.4 + var(--cw) * .26); }
   #hand > button {
     position: absolute; bottom: 0; padding: 0; border: 0; background: none; border-radius: calc(var(--cw) * .07);
     transition: left .18s ease-out;

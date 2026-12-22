@@ -65,7 +65,11 @@
     }
     const axes = [0, 1, 2, 3].map(i => Math.max(-1, Math.min(1, +s.a?.[i] || 0)));
     return own(proto, {
-      id: `Phone controller ${slot + 1} (frunk.store) (STANDARD GAMEPAD)`,
+      // SDL's web port makes a pad's ID from the first 11 characters of its
+      // name, and takes an x, w, h, m, r or v as the 11th for a mark of one of
+      // its desktop drivers, whose button layout it then uses: with "Phone
+      // controller" the D-pad, Start and Select did nothing in its games
+      id: `Phone gamepad ${slot + 1} (frunk.store) (STANDARD GAMEPAD)`,
       index, connected: true, mapping: 'standard',
       // engines skip a pad whose timestamp hasn't moved, so it moves with each change
       timestamp: performance.now(),

@@ -1,11 +1,16 @@
 /* Billiards' game page: this site's changes over upstream's styles. */
 
-/* online only, or not for an app inside the hub's frame */
-#lobbyContainer, #fullscreen, #botDebugOverlay { display: none !important; }
+/* online only, or not for an app inside the hub's frame (which may not use the
+   clipboard: Share said it had copied a link, and hadn't) */
+#lobbyContainer, #fullscreen, #botDebugOverlay, #share, .notification-share { display: none !important; }
 
 /* the ☰ menu's items: big enough for a finger */
 .menuItems .menuButton { flex: 0 0 46px; }
 #frunkGames { font-weight: 600; color: #111; }
+
+/* and the banners' buttons (New Game, Concede) and the help panel's × */
+.notification-btn { min-height: 44px; padding-left: 16px; padding-right: 16px; }
+.about-close { width: 44px; height: 44px; font-size: 24px; }
 
 /* a controller's pick in a banner or the ☰ menu */
 .padlit { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 6px rgba(47, 168, 102, .8) !important; }

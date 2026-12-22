@@ -45,6 +45,11 @@ padMenu();
 // standard pads when there are any, packed from 0. A small controller's D-pad
 // may show only on the device's own axes, so those count as the stick.
 // (window.fakePads stands in for real pads in the end-to-end check.)
+//
+// The game's pause menu picks only with Start. There, the face buttons press
+// Start too, and do nothing in the game until they are let go.
+const FACE = [0, 1, 2, 3];
+const picked = [false, false];
 const realPads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [];
 navigator.getGamepads = () => {
   const pads = [...(window.fakePads || realPads())].filter(Boolean);
@@ -55,6 +60,14 @@ navigator.getGamepads = () => {
     const d = devices[n];
     if (d) for (const i of [0, 1]) if (Math.abs(d.axes[i] || 0) > 0.5) axes[i] = d.axes[i];
     const buttons = p.buttons.map(b => ({ pressed: !!b.pressed, touched: !!b.pressed, value: b.pressed ? 1 : b.value || 0 }));
+    const face = p.mapping === 'standard' && buttons.length > 9 && FACE.some(i => buttons[i].pressed);
+    const paused = !!rogue?.game?.scene?.paused;
+    if (paused) picked[n] = face;
+    else if (!face) picked[n] = false;
+    if (picked[n]) {
+      for (const i of FACE) buttons[i] = { pressed: false, touched: false, value: 0 };
+      if (paused) buttons[9] = { pressed: true, touched: true, value: 1 };
+    }
     return { id: p.id, index: n, mapping: p.mapping, connected: true, timestamp: 0, axes, buttons };
   });
 };
@@ -174,6 +187,9 @@ setInterval(() => {
   // a nudge while nobody is playing yet: the game waits for Start
   const inGame = rogue.C.MEMORY?.players?.some(p => p.isInGame);
   $('kStart').classList.toggle('nudge', !inGame);
+  // the same for a controller, whose Start isn't on the screen
+  const tip = inGame ? 'Start pauses' : 'Press Start to play';
+  if ($('tip').textContent !== tip) $('tip').textContent = tip;
 }, 1000);
 
 // ---------- start ----------
@@ -196,6 +212,7 @@ function alive() {
 async function play() {
   if (started) return;
   started = true;
+  if (navigator.getGamepads().some(p => p.buttons.some(b => b.pressed))) input.auto('pad');   // started with a controller
   for (const b of [$('play'), $('play2')]) b.disabled = true;
   try { navigator.storage?.persist?.(); } catch {}
   loading('Loading…');
@@ -237,8 +254,12 @@ secondTap($('quitBtn'), () => location.reload());
 document.addEventListener('visibilitychange', () => {
   if (!running) return;
   // the game's loop runs from animation frames, which stop while hidden
-  if (document.hidden) audioContext()?.suspend();
-  else wakeSound();
+  if (document.hidden) {
+    // and it waits in its own pause menu, not mid-jump, when the page is back
+    const { game, C } = rogue, p = C.MEMORY?.players?.findIndex(x => x.isInGame) ?? -1;
+    if (p >= 0 && game.scene === game.scenes.play) C.pauseGame(game, game.scene, p);
+    audioContext()?.suspend();
+  } else wakeSound();
 });
 
 addEventListener('error', e => { if (started && e.message) failed(`The game stopped: ${e.message}`); });

@@ -37,6 +37,8 @@
 
   /* ---------- overlays ---------- */
   .overlay { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 64px 16px 16px; background: rgba(2, 4, 12, .9); }
+  /* not an .overlay: sopwith.js reads the controller for it, not the shared padMenu */
+  #paused { position: fixed; inset: 60px 0 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: rgba(2, 4, 12, .6); }
   .sheet { display: flex; flex-direction: column; max-width: 560px; padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
   .sheet h2 { margin: 0 0 8px; font-size: 19px; color: var(--text); letter-spacing: 0; text-transform: none; }
   .sheet p { margin: 0 0 10px; font-size: 15px; color: #dbe5fa; overflow-wrap: anywhere; }
@@ -110,6 +112,7 @@
       <tr><td>Machine gun</td><td>Fire (hold)</td><td>A (hold)</td><td>Space</td></tr>
       <tr><td>Drop a bomb</td><td>Bomb</td><td>B</td><td>B</td></tr>
       <tr><td>Fly home to refuel</td><td>Home</td><td>Y</td><td>H</td></tr>
+      <tr><td>Pause, start again, end the game</td><td>Pause</td><td>Start</td><td></td></tr>
       <tr><td>In the menus</td><td>Tap an item</td><td>D-pad, A to choose, B to go back</td><td>The item's key, Esc to go back</td></tr>
     </table>
     <p class="note">Nose up and down turn the plane around its own wings, so upside down, Nose up points at the ground. To turn around, climb into a loop, then Flip at the top. Speed up on the runway to take off. Land on your own airfield (slow and level) to refill fuel, bullets and bombs.</p>
@@ -146,10 +149,22 @@
   </form>
 </section>
 
+<section id="paused" hidden aria-labelledby="pausedTitle">
+  <div class="sheet">
+    <h2 id="pausedTitle">Paused</h2>
+    <div class="row">
+      <button class="btn primary" id="resumeBtn" type="button">Carry on</button>
+      <button class="btn" id="againBtn" type="button">Start again</button>
+      <button class="btn" id="endBtn2" type="button">End game</button>
+    </div>
+  </div>
+</section>
+
 <section id="player" hidden>
   <div class="bar">
     <b>Sopwith</b>
     <button class="btn" id="inputBtn" type="button"></button>
+    <button class="btn" id="pauseBtn" type="button">Pause</button>
     <button class="btn" id="endBtn" type="button">End game</button>
     <button class="btn" id="soundBtn" type="button">Sound on</button>
     <button class="btn" id="quitBtn" type="button">Quit</button>

@@ -99,6 +99,7 @@
     "inputController": "Best med kontroller",
     "inputBoth": "Berøring eller kontroller",
     "slowLoad": "Laster fortsatt. Svakt signal kan gjøre dette tregt.",
+    "slowRetry": "Prøv igjen",
     "padBtn": "Mobilkontroller",
     "padTitle": "Mobilkontroller",
     "padDone": "Ferdig",
@@ -116,7 +117,11 @@
     "padAway": "Kobler til igjen …",
     "padRemove": "Fjern",
     "padJoined": "Mobilen til spiller {n} er koblet til",
-    "padLeft": "Mobilen til spiller {n} forsvant"
+    "padLeft": "Mobilen til spiller {n} forsvant",
+    "padReady": "Klar. Trykk A på en mobil for å starte, eller skann koden for å legge til en spiller.",
+    "padOffer": "Ingen kontroller? Bruk mobilen.",
+    "holdHome": "Hold inne for å gå tilbake til appene",
+    "holdTip": "Hold Select + Start for å komme tilbake til appene"
   },
   "tags": {
     "Game": "Spill",

@@ -35,6 +35,7 @@ const ROWS = 25;            // text rows on the game's 320x200 screen, 8 pixels 
 let started = false, running = false, game = null;
 let screen = 0, textWanted = false;
 let touchMode = touchFirst;   // the buttons beside the picture (the swap button below sets it)
+let paused = false;
 
 function loading(text) { $('loading').hidden = false; $('loadText').textContent = text; }
 const NO_LOAD = 'Couldn\'t load the game. Check the connection and try again.';
@@ -81,17 +82,17 @@ if (parent !== window) parent.postMessage({ frunk: 'save-on-close' }, '*');
 
 let audio = null;
 const soundOn = () => settings.get('sound', true);
-const blocked = () => soundOn() && audio && audio.state !== 'running' && !document.hidden;
+const blocked = () => soundOn() && !paused && audio && audio.state !== 'running' && !document.hidden;
 function showSound() {
   $('soundBtn').textContent = !soundOn() ? 'Sound off' : blocked() ? 'Tap for sound' : 'Sound on';
 }
 function wakeSound() {
-  if (audio && soundOn() && !document.hidden && audio.state !== 'running') audio.resume().then(showSound, () => {});
+  if (audio && soundOn() && !paused && !document.hidden && audio.state !== 'running') audio.resume().then(showSound, () => {});
 }
 $('soundBtn').onclick = () => {
   if (blocked()) { wakeSound(); return; }
   settings.set('sound', !soundOn());
-  if (audio) soundOn() ? audio.resume() : audio.suspend();
+  if (audio) soundOn() && !paused ? audio.resume() : audio.suspend();
   showSound();
 };
 for (const type of ['pointerdown', 'keydown', 'touchstart']) addEventListener(type, wakeSound, true);
@@ -109,7 +110,7 @@ function showScreen() {
   for (const id of ['leftMenu', 'rightMenu']) $(id).hidden = inGame;
   // taps on the menu lines: on a touch screen always, else in touch mode (a mouse)
   $('menuTouch').hidden = !(touchFirst || touchMode) || inGame;
-  $('endBtn').disabled = !inGame;
+  $('endBtn').disabled = $('pauseBtn').disabled = !inGame;
 }
 
 function readState() {
@@ -132,6 +133,55 @@ function readState() {
   }
 }
 
+// ---------- pause ----------
+
+// The game has no pause of its own. In a level it sleeps 10 ms (a timeout)
+// after every pass of its loop, so to pause, the page keeps that wake-up and
+// calls it to carry on. The game catches up on time it missed, unless that
+// was over a second: then it goes on from where it was, so it's never woken
+// before that.
+const PASS = 10, FORGET = 1100;
+let wakeGame = null, pausedAt = 0;
+let sheetPress = false;   // the press that closed the sheet mustn't also fire or bomb
+{
+  const real = window.setTimeout;
+  window.setTimeout = (fn, ms, ...args) => {
+    if (paused && ms === PASS && !wakeGame) { wakeGame = () => fn(...args); return 0; }
+    return real.call(window, fn, ms, ...args);
+  };
+}
+const pauseItems = [$('resumeBtn'), $('againBtn'), $('endBtn2')];
+function lightItem(b) { for (const x of pauseItems) x.classList.toggle('padlit', x === b); }
+
+function pause() {
+  if (paused || !running || screen !== GAME || textWanted) return;
+  releaseAll();
+  paused = true;
+  pausedAt = performance.now();
+  audio?.suspend();   // the engine's tone would drone on
+  $('paused').hidden = false;
+  lightItem(input.mode === 'pad' ? $('resumeBtn') : null);
+}
+function resume(key) {
+  if (!paused || $('paused').hidden) return;
+  $('paused').hidden = true;
+  releaseAll();
+  sheetPress = true;
+  if (key) game._web_ctrl(key.charCodeAt(0));   // Ctrl+R or Ctrl+Q, read as the game wakes
+  setTimeout(() => {
+    paused = false;
+    const wake = wakeGame;
+    wakeGame = null;
+    wake?.();
+    wakeSound();
+  }, Math.max(0, pausedAt + FORGET - performance.now()));
+  focusGame();
+}
+$('pauseBtn').onclick = () => (paused ? resume() : pause());
+$('resumeBtn').onclick = () => resume();
+$('againBtn').onclick = () => resume('r');
+$('endBtn2').onclick = () => resume('q');
+
 // ---------- high score initials ----------
 
 function typeText(text) {
@@ -153,7 +203,10 @@ $('nameSkip').onclick = () => {
 
 // ---------- top bar ----------
 
-secondTap($('endBtn'), () => { if (running && screen === GAME) game._web_ctrl('q'.charCodeAt(0)); });
+secondTap($('endBtn'), () => {
+  if (paused) resume('q');
+  else if (running && screen === GAME) game._web_ctrl('q'.charCodeAt(0));
+});
 
 // ---------- touch ----------
 
@@ -285,16 +338,32 @@ function pollPad(now) {
     return;
   }
 
+  if (paused) {
+    // the sheet: the D-pad picks, A presses, B or Start carries on
+    const step = Math.abs(p.x) > 0.5 ? Math.sign(p.x) : Math.abs(p.y) > 0.5 ? Math.sign(p.y) : 0;
+    if (step && step !== repeatDir) {
+      const at = pauseItems.findIndex(b => b.classList.contains('padlit'));
+      lightItem(pauseItems[at < 0 ? 0 : Math.min(pauseItems.length - 1, Math.max(0, at + step))]);
+    }
+    repeatDir = step;
+    const a = edge('a', p.a), b = edge('b', p.b), start = edge('start', p.start);
+    if (b || start) resume();
+    else if (a) (pauseItems.find(x => x.classList.contains('padlit')) || $('resumeBtn')).click();
+    return;
+  }
+
   if (screen === GAME) {
+    if (edge('start', p.start)) { pause(); return; }
     padKey(KEY.PULLUP, p.y < -0.5);
     padKey(KEY.PULLDOWN, p.y > 0.5);
-    padKey(KEY.FIRE, p.a);
-    padKey(KEY.BOMB, p.b);
+    if (sheetPress) sheetPress = p.a || p.b;
+    padKey(KEY.FIRE, p.a && !sheetPress);
+    padKey(KEY.BOMB, p.b && !sheetPress);
     padKey(KEY.FLIP, p.x2);
     padKey(KEY.HOME, p.y2);
     padKey(KEY.ACCEL, p.rb);
     padKey(KEY.DECEL, p.lb);
-    for (const name of ['a', 'b', 'start']) edge(name, p[name]);
+    for (const name of ['a', 'b']) edge(name, p[name]);
     return;
   }
 
@@ -398,7 +467,7 @@ requestAnimationFrame(tick);
 addEventListener('pointerup', () => setTimeout(focusGame, 0));
 
 window.sopwithStats = () => ({
-  running, screen, textWanted, padSeen,
+  running, screen, textWanted, padSeen, paused,
   width: canvas.width, height: canvas.height,
   audio: audio?.state,
 });
@@ -413,6 +482,7 @@ secondTap($('quitBtn'), async () => {
 document.addEventListener('visibilitychange', () => {
   if (!running) return;
   if (document.hidden) {
+    pause();   // its timers go on, slowly, in a hidden page: the plane would crash
     audio?.suspend();
     releaseAll();
     save();

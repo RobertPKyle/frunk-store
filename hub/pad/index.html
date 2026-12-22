@@ -130,6 +130,8 @@
   </svg>
   <p data-t="rotate">Turn your phone sideways</p>
   <span class="rotate-player"><span class="dot"></span><span id="rotate-player">Player 1</span></span>
+  <!-- for a phone with its rotation locked: the controller drawn on its side -->
+  <button id="turn" class="turn" type="button" data-t="turn">Screen won’t turn? Tap here</button>
 </div>
 
 <!-- Settings sheet from the ⋯ button -->
@@ -158,6 +160,10 @@
     <div class="row" id="vib-row">
       <span data-t="vibration">Vibration</span>
       <button id="vib" class="switch" type="button" role="switch" aria-checked="true" aria-label="Vibration" data-t-aria="vibration"><span></span></button>
+    </div>
+    <div class="row">
+      <span data-t="add">Add a player</span>
+      <button id="invite" class="show-code" type="button" data-t="showCode">Show code</button>
     </div>
     <button id="disconnect" class="danger" type="button" data-t="disconnect">Disconnect</button>
   </div>

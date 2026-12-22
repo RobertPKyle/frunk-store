@@ -27,11 +27,12 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let miles = useMiles();
 let flockOnly = read(MAKER_KEY) === 'flock';
 let place = null;                   // where the car is, or the place picked
-let map = null, styled = false;
+let map = null, styled = false, noMap = false;
 let cells = new Map();              // "32_-86" -> its cameras
 let cams = [];                      // every camera in the loaded cells
 let country = null;                 // the zoomed-out map's counts
 let selected = null;
+let before = null;                  // the map as it was when a camera in the list was tapped, for the way back
 let follow = false, watching = null, saved = null;
 let loading = false, failed = false, retryTimer = 0, baseRetry = 0;
 let locating = '';                  // what the status line says about finding the car
@@ -71,6 +72,7 @@ function distance(m) {
   return m < 950 ? `${Math.round(m / 10) * 10} m` : `${m < 10_000 ? (m / 1000).toFixed(1) : Math.round(m / 1000)} km`;
 }
 
+const isHere = p => /^Here\b/.test(p.name);   // as herePlace() names it
 const near = () => (miles ? { m: 5 * 1609.344, text: '5 miles' } : { m: 10_000, text: '10 km' });
 const number = n => n.toLocaleString('en-US');
 const makerColor = cam => (cam.flock ? COLORS.flock : COLORS.other);
@@ -274,7 +276,7 @@ function renderList() {
     for (const cam of cams) if (shown(cam)) list.push([haversine(ref.lat, ref.lon, cam.lat, cam.lon), cam]);
     list.sort((a, b) => a[0] - b[0]);
     const count = list.filter(([d]) => d <= m).length;
-    renderPlate(`Within ${text} of ${ref.you ? 'you' : 'the map\'s center'}`, ready ? number(count) : '–',
+    renderPlate(`Within ${text} of ${!ref.you ? 'the map\'s center' : isHere(place) ? 'you' : place.name}`, ready ? number(count) : '–',
       ready && !list.length ? 'No cameras are mapped around here. This map covers the US and Canada, and volunteers add cameras as they find them.' : '');
     list = list.slice(0, LIST_MAX).map(([d, cam]) => [d, cam, bearing(ref.lat, ref.lon, cam.lat, cam.lon)]);
   }
@@ -293,8 +295,9 @@ function renderList() {
 
 function renderStatus() {
   const s = $('status');
-  s.className = failed ? 'bad' : '';
-  s.textContent = failed ? 'Can\'t load cameras. Trying again.' : locating || (loading ? 'Loading cameras…' : '');
+  s.className = failed || noMap ? 'bad' : '';
+  s.textContent = noMap ? 'The map can\'t start on this browser right now. Close other tabs, then open this app again.'
+    : failed ? 'Can\'t load cameras. Trying again.' : locating || (loading ? 'Loading cameras…' : '');
 }
 
 function renderDetail() {
@@ -304,7 +307,7 @@ function renderDetail() {
   const line = (name, value) => { if (value) dl.append(el('div', {}, el('dt', { textContent: name }), el('dd', { textContent: value }))); };
   if (place) {
     const d = haversine(place.lat, place.lon, cam.lat, cam.lon);
-    line('From you', `${distance(d)} ${COMPASS_WORDS[octant(bearing(place.lat, place.lon, cam.lat, cam.lon))]}`);
+    line(isHere(place) ? 'From you' : 'Where', `${distance(d)} ${COMPASS_WORDS[octant(bearing(place.lat, place.lon, cam.lat, cam.lon))]}${isHere(place) ? '' : ` of ${place.name}`}`);
   }
   line('Faces', capital(facing(cam)) || 'Not mapped');
   line('Run by', cam.operator || 'Not known');
@@ -343,6 +346,7 @@ function select(cam, show = false) {
     ring = new Marker({ element: el('div', { className: 'picked' }) }).setLngLat([selected.lon, selected.lat]).addTo(map);
     $('detail').scrollTop = 0;
     if (show) {
+      before = { center: map.getCenter(), zoom: map.getZoom(), follow };
       setFollow(false);
       go({ center: [selected.lon, selected.lat], zoom: Math.max(map.getZoom(), 15) });
     }
@@ -350,7 +354,20 @@ function select(cam, show = false) {
   render();
 }
 
+// Back to the list as it was left. The map went to the camera, and from there
+// the list would start over around another place, with the car lost from view.
+function back() {
+  if (before) {
+    const { center, zoom, follow: was } = before;
+    if (was && watching !== null) setFollow(true);
+    map.jumpTo({ center: follow ? [place.lon, place.lat] : center, zoom });
+    before = null;
+  }
+  select(null);
+}
+
 function tapAt(point) {
+  before = null;
   if (!closeUp()) {
     if (country) { setFollow(false); go({ center: map.unproject(point), zoom: Math.max(CLOSE + 2, map.getZoom() + 3) }); }
     return;
@@ -404,9 +421,10 @@ function startMap() {
     });
   } catch {
     map = null;
-    $('status').textContent = 'This browser can\'t draw the map.';
+    noMap = true;
     return;
   }
+  noMap = false;
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
   // Also after the style is loaded again
@@ -417,9 +435,9 @@ function startMap() {
     paintRing();
   });
   map.on('click', e => tapAt(e.point));
-  map.on('dragstart', () => setFollow(false));
+  map.on('dragstart', () => { before = null; setFollow(false); });
   map.on('moveend', () => {
-    if (closeUp()) write(ZOOM_KEY, map.getZoom().toFixed(2));
+    if (closeUp() && !selected) write(ZOOM_KEY, map.getZoom().toFixed(2));   // not the closer look at one camera
     load();
     if (Date.now() - lastRender > MOVE_EVERY || !follow) render(); else renderSoon();
   });
@@ -517,10 +535,10 @@ $('unitsBtn').onclick = () => {
 };
 $('placeBtn').onclick = () => pickPlace().then(choose);
 $('hereBtn').onclick = () => useCar();
-$('backBtn').onclick = () => select(null);
+$('backBtn').onclick = back;
 $('inBtn').onclick = () => map?.zoomIn({ duration: reduceMotion ? 0 : 250 });
 $('outBtn').onclick = () => map?.zoomOut({ duration: reduceMotion ? 0 : 250 });
-$('allBtn').onclick = () => { if (map) { setFollow(false); select(null); map.jumpTo(COUNTRY); } };
+$('allBtn').onclick = () => { if (map) { before = null; setFollow(false); select(null); map.jumpTo(COUNTRY); } };
 $('youBtn').onclick = () => {
   if (!map || !place) return;
   if (watching !== null) setFollow(true);
@@ -542,8 +560,8 @@ keepAwake(true);
 (async () => {
   let granted = false;
   try { granted = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch {}
-  const before = getPlace();
-  if (before) setPlace(before);
+  const last = getPlace();
+  if (last) setPlace(last);
   if (granted) useCar(true);
-  else if (!before) choose(await pickPlace({ required: true }));
+  else if (!last) choose(await pickPlace({ required: true }));
 })();

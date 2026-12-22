@@ -4,19 +4,26 @@
 //   node tools/pad-reports.mjs          # the last 20
 //   node tools/pad-reports.mjs 100      # the last 100
 //
-// The Redis keys come from the frunk-apps Vercel project: the first run pulls
-// them with `vercel env pull` into .env.pad at the repo's root (git-ignored,
-// and outside apps/, so a deploy can't upload it; delete it when done).
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+// The Redis keys come from the frunk-apps Vercel project: each run pulls them
+// with `vercel env pull` into a private temporary file, deleted at once.
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const apps = new URL('../apps/', import.meta.url).pathname;
-const file = new URL('../.env.pad', import.meta.url).pathname;
-if (!existsSync(file)) execFileSync('vercel', ['env', 'pull', file, '--environment=production', '--yes'], { cwd: apps, stdio: 'inherit' });
-process.loadEnvFile(file);
+const dir = mkdtempSync(join(tmpdir(), 'frunk-pad-'));
+try {
+  const file = join(dir, 'env');
+  const { status, stderr } = spawnSync('vercel', ['env', 'pull', file, '--environment=production', '--yes'], { cwd: apps, encoding: 'utf8' });
+  if (status !== 0) throw new Error(`Vercel didn't give the keys (is the CLI signed in?): ${(stderr || '').trim().slice(-300)}`);
+  process.loadEnvFile(file);
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
 const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_READ_ONLY_TOKEN || process.env.KV_REST_API_TOKEN;
-if (!url || !token) throw new Error('no Redis keys in .env.pad');
+if (!url || !token) throw new Error('frunk-apps on Vercel has no Redis keys');
 
 async function redis(...commands) {
   const res = await fetch(`${url}/pipeline`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(commands) });

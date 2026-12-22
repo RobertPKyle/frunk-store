@@ -29,8 +29,14 @@ function pickWeighted(list) {
   return list[0][0];
 }
 
+// The gunshot is the game's only sound; the button on the hunt turns it off
+const SOUND = 'wagon1848.sound';
+let soundOn = true;
+try { soundOn = localStorage.getItem(SOUND) !== 'off'; } catch {}
+
 let audio = null;
 function bang() {
+  if (!soundOn) return;
   try {
     audio ??= new AudioContext();
     if (audio.state === 'suspended') audio.resume();
@@ -56,6 +62,7 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
   const hud = field.querySelector('#huntHud');
   const tip = field.querySelector('#huntTip');
   const done = field.querySelector('#huntDone');
+  const mute = field.querySelector('#huntSound');
   let W = 0, H = 0, dpr = 1;
   const animals = [], bullets = [], floats = [], cover = [];
   let shot = 0, used = 0, left = SECONDS, spawnIn = 0.6, over = false, raf = 0, last = 0;
@@ -320,6 +327,7 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
     e.preventDefault();
     const r = canvas.getBoundingClientRect();
     sight.shown = false;
+    howTo('touch');
     fire(e.clientX - r.left, e.clientY - r.top);
   };
   canvas.addEventListener('pointerdown', onTap);
@@ -353,7 +361,7 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
     if (Math.abs(x) < 0.2) x = 0;
     if (Math.abs(y) < 0.2) y = 0;
     if (on(14)) x = -1; if (on(15)) x = 1; if (on(12)) y = -1; if (on(13)) y = 1;
-    if (x || y) { sight.shown = true; moveSight(x, y, dt); }
+    if (x || y) { sight.shown = true; moveSight(x, y, dt); howTo('pad'); }
     const trigger = on(0) || on(1) || on(7) || on(2);
     if (trigger && !padWasDown) { sight.shown = true; fire(sight.x, sight.y); }
     padWasDown = trigger;
@@ -361,6 +369,13 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
   }
 
   done.onclick = () => finish();
+  const showSound = () => { mute.textContent = soundOn ? 'Sound on' : 'Sound off'; };
+  mute.onclick = () => {
+    soundOn = !soundOn;
+    try { localStorage.setItem(SOUND, soundOn ? 'on' : 'off'); } catch {}
+    showSound();
+  };
+  showSound();
 
   function finish() {
     if (over) return;
@@ -377,9 +392,16 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
     }, 1300);
   }
 
-  tip.textContent = matchMedia('(pointer: coarse)').matches || !navigator.getGamepads?.().some(Boolean)
-    ? 'Tap where to shoot. Lead running animals.' : 'Stick to aim, A to shoot. Start to stop.';
-  tip.textContent += ` You can carry ${limit} lb back.`;
+  // The car's screen always has touch, so whichever was used last decides how
+  // the tip reads: a controller lights the button it presses (gamepage.js)
+  let telling = '';
+  function howTo(mode) {
+    if (mode === telling || used >= ammo) return;
+    telling = mode;
+    tip.textContent = (mode === 'pad' ? 'Stick or D-pad to aim, A to shoot, Start to stop. Lead running animals.' : 'Tap where to shoot. Lead running animals.')
+      + ` You can carry ${limit} lb back.`;
+  }
+  howTo(document.querySelector('.padlit') ? 'pad' : 'touch');
   raf = requestAnimationFrame(tick);
 }
 

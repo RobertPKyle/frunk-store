@@ -9,8 +9,8 @@ import { countyAt as stateAt, unpackCounties as unpackStates } from '../policete
 import { STATES } from '../policetech/states.js';
 import { getPlace, herePlace, locationError, pickPlace, savePlace } from '../_shared/place.js';
 import { setMiles, useMiles } from '../_shared/units.js';
+import { fetchBlock } from '../_shared/gamepage.js';
 
-const WAIT = 20_000;                // a request that hasn't answered by now has failed
 const RETRY = 15_000;
 const START_ZOOM = 9, MIN_ZOOM = 1.6, MAX_ZOOM = 14;
 const COUNTRY = [[-125, 24.3], [-66.8, 49.6]];
@@ -34,13 +34,14 @@ const codeOf = new Map(STATES.map(([code, fips]) => [fips, code]));
 
 let miles = useMiles();
 let place = null;                   // where the car is, or the place picked
-let map = null, styled = false, baseRetry = 0;
+let map = null, styled = false, noMap = false, baseRetry = 0;
 let you = null, ring = null;        // markers for the car and the open town
 let data = null;                    // { towns, tickets, shapes, typical }, once loaded
 let failed = false;
 let locating = '';                  // what the status line says about finding the car
 let sort = ['share', 'each', 'total'].includes(read(SORT_KEY)) ? read(SORT_KEY) : 'share';
 let town = null;                    // the town open in the panel, if not the overview
+let before = null;                  // the map as it was when a town in the list was tapped, for the way back
 let showAll = false;
 
 function read(key) { try { return localStorage.getItem(key); } catch { return null; } }
@@ -92,11 +93,9 @@ const dollars = n => (n < 1 ? 'under $1' : `$${number(Math.round(n))}`);
 
 // ---------- the amounts ----------
 
-async function json(name) {
-  const res = await fetch(`data/${name}.json`, { signal: AbortSignal.timeout(WAIT) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
+// These files are big for a weak signal, so one has failed when nothing more
+// arrives, however long it takes
+const json = async name => JSON.parse(new TextDecoder().decode(await fetchBlock(`data/${name}.json`, false, 1)));
 
 const order = {
   share: (a, b) => b.share - a.share,
@@ -233,7 +232,10 @@ function row(t, ref, withState) {
     el('div', { className: `plate${t.ticket ? '' : ' low'}`, textContent: percent(t.share) }),
     el('div', {}, el('b', { textContent: withState ? `${t.name}, ${t.state}` : t.name }), el('span', { textContent: what })),
     el('em', { textContent: ref ? distance(away(ref, t)) : '' }));
-  button.onclick = () => openTown(t);
+  button.onclick = () => {
+    before = { center: map.getCenter(), zoom: map.getZoom() };
+    openTown(t);
+  };
   return button;
 }
 const board = rows => el('div', { className: 'sign' }, ...rows);
@@ -326,8 +328,9 @@ function renderTown() {
 
 function renderStatus() {
   const s = $('status');
-  s.className = failed ? 'bad' : '';
-  s.textContent = failed ? 'Can\'t load the amounts. Trying again.' : locating || (data ? '' : 'Loading the amounts…');
+  s.className = failed || noMap ? 'bad' : '';
+  s.textContent = noMap ? 'The map can\'t start on this browser right now. Close other tabs, then open this app again.'
+    : failed ? 'Can\'t load the amounts. Trying again.' : locating || (data ? '' : 'Loading the amounts…');
 }
 
 // Everything but an open town, which only a tap changes
@@ -363,8 +366,17 @@ function openTown(t) {
   if (!closeUp() || hidden) go({ center: [t.lon, t.lat], zoom: Math.max(map.getZoom(), START_ZOOM) });
 }
 
+// Back to the list as it was left: a tap on a row can take the map far off, and
+// from there the list would be about another place
+function back() {
+  if (before) map.jumpTo(before);
+  before = null;
+  open(null);
+}
+
 function tapAt(point) {
   if (!data) return;
+  before = null;
   const reach = 22;
   const found = map.queryRenderedFeatures([[point.x - reach, point.y - reach], [point.x + reach, point.y + reach]], { layers: ['dot', 'ticket-dot', 'town-sign', 'ticket-sign'] });
   let best = null, bestD = Infinity;
@@ -384,6 +396,7 @@ function tapAt(point) {
 const go = to => (reduceMotion ? map.jumpTo(to) : map.easeTo({ ...to, duration: 500 }));
 
 function showCountry() {
+  before = null;
   open(null);
   map.fitBounds(COUNTRY, { padding: 10, animate: false });
 }
@@ -416,9 +429,10 @@ function startMap() {
     });
   } catch {
     map = null;
-    $('status').textContent = 'This browser can\'t draw the map.';
+    noMap = true;
     return;
   }
+  noMap = false;
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
   // Also after the style is loaded again. The signs are drawn with the app's font.
@@ -430,6 +444,7 @@ function startMap() {
     render();
   });
   map.on('click', e => tapAt(e.point));
+  map.on('dragstart', () => { before = null; });
   map.on('moveend', () => {
     if (closeUp()) write(ZOOM_KEY, map.getZoom().toFixed(2));
     render();
@@ -445,6 +460,7 @@ function startMap() {
 function setPlace(p) {
   if (!p) return;
   place = p;
+  before = null;
   showAll = false;
   $('placeBtn').textContent = p.name;
   if (!map) startMap();
@@ -458,21 +474,34 @@ function setPlace(p) {
 
 const toPlace = () => map.jumpTo({ center: [place.lon, place.lat], zoom: closeUp() ? map.getZoom() : START_ZOOM });
 
+// The picker. A fix still on its way must not replace what's picked there.
+async function choose(options) {
+  const p = await pickPlace(options);
+  if (!p) return;
+  asked++;
+  locating = '';
+  setPlace(p);
+}
+
 // At start (quiet), a car with no fix stays on the saved place; a tap on Here
 // opens the picker instead
+let asked = 0;
 function useCar(quiet) {
-  if (!navigator.geolocation) { pickPlace({ required: !place }).then(setPlace); return; }
+  if (!navigator.geolocation) { choose({ required: !place }); return; }
+  const mine = ++asked;
   locating = 'Finding this car…';
   renderStatus();
   navigator.geolocation.getCurrentPosition(({ coords: { latitude, longitude } }) => {
+    if (mine !== asked) return;
     locating = '';
     const p = herePlace(latitude, longitude);
     savePlace(p);
     setPlace(p);
   }, err => {
+    if (mine !== asked) return;
     locating = '';
     renderStatus();
-    if (!quiet || !place) pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
+    if (!quiet || !place) choose({ required: !place, note: locationError(err) });
   }, { timeout: 12_000, maximumAge: 60_000 });
 }
 
@@ -494,13 +523,13 @@ $('sorts').onclick = e => {
   write(SORT_KEY, sort);
   render();
 };
-$('placeBtn').onclick = () => pickPlace().then(setPlace);
+$('placeBtn').onclick = () => choose();
 $('hereBtn').onclick = () => useCar();
-$('backBtn').onclick = () => open(null);
+$('backBtn').onclick = back;
 $('inBtn').onclick = () => map?.zoomIn({ duration: reduceMotion ? 0 : 250 });
 $('outBtn').onclick = () => map?.zoomOut({ duration: reduceMotion ? 0 : 250 });
 $('allBtn').onclick = () => { if (map) showCountry(); };
-$('youBtn').onclick = () => { if (map && place) { open(null); toPlace(); } };
+$('youBtn').onclick = () => { if (map && place) { before = null; open(null); toPlace(); } };
 addEventListener('online', () => { if (baseRetry) retryBase(); });
 
 // ---------- start ----------
@@ -514,8 +543,8 @@ load();
 (async () => {
   let granted = false;
   try { granted = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch {}
-  const before = getPlace();
-  if (before) setPlace(before);
+  const saved = getPlace();
+  if (saved) setPlace(saved);
   if (granted) useCar(true);
-  else if (!before) setPlace(await pickPlace({ required: true }));
+  else if (!saved) choose({ required: true });
 })();

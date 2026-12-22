@@ -99,6 +99,7 @@
     "inputController": "Am besten mit Controller",
     "inputBoth": "Touch oder Controller",
     "slowLoad": "Lädt noch. Bei schwachem Empfang kann das dauern.",
+    "slowRetry": "Nochmal versuchen",
     "padBtn": "Handy-Controller",
     "padTitle": "Handy-Controller",
     "padDone": "Fertig",
@@ -116,7 +117,11 @@
     "padAway": "Verbinde neu …",
     "padRemove": "Entfernen",
     "padJoined": "Handy von Spieler {n} verbunden",
-    "padLeft": "Handy von Spieler {n} getrennt"
+    "padLeft": "Handy von Spieler {n} getrennt",
+    "padReady": "Bereit. Drücke A auf einem Handy, um zu starten, oder scanne den Code für weitere Spieler.",
+    "padOffer": "Kein Controller? Nimm dein Handy.",
+    "holdHome": "Weiter halten, um zu den Apps zurückzukehren",
+    "holdTip": "Halte Select + Start, um zu den Apps zurückzukehren"
   },
   "tags": {
     "Game": "Spiel",

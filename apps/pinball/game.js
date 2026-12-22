@@ -33,7 +33,13 @@ export function rngFrom(seed) {
 
 const fmt = n => n.toLocaleString('en-US');
 
-export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () => {} } = {}) {
+// What one ball hands on to the next; the rest starts afresh with each ball
+const CARRY = ['score', 'ball', 'extra', 'inout', 'banks', 'battery', 'supercharge', 'kickback', 'extraLit', 'ramps', 'orbits', 'stats'];
+
+// onBall(carry) comes as each ball after the first is served, with what a
+// later createGame({ from: carry }) needs to go on from that ball, and as
+// onBall(null) when the game is over.
+export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () => {}, onBall = () => {}, from = null } = {}) {
   const rng = rngFrom(seed);
   const table = buildTable();
   const world = createWorld(table, rng);
@@ -59,6 +65,7 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
     timers: [],
     over: false,
   };
+  if (from) for (const k of CARRY) if (typeof from[k] === typeof g[k]) g[k] = structuredClone(from[k]);
 
   const after = (sec, fn) => g.timers.push({ at: g.time + sec, fn });
   const show = (big, small = '', sec = 1.6, kind = '') => { g.msg = { big, small, until: g.time + sec, kind }; };
@@ -340,6 +347,7 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
         show('SHOOT AGAIN', 'BALL ' + g.ball, 1.8, 'big');
       } else if (g.ball >= BALLS) {
         g.mode = 'over'; g.over = true;
+        onBall(null);
         show('GAME OVER', fmt(g.score), 6, 'big');
         sound('gameOver');
         return;
@@ -349,6 +357,7 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
       }
       g.mode = 'play';
       serve();
+      onBall(structuredClone(Object.fromEntries(CARRY.map(k => [k, g[k]]))));
     });
   }
 
@@ -397,9 +406,9 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
     }
   };
 
-  // the game starts with ball 1 in the shooter lane
+  // the game starts with a ball in the shooter lane
   serve();
-  show('BALL 1', 'PULL THE PLUNGER', 2.4);
+  show('BALL ' + g.ball, 'PULL THE PLUNGER', 2.4);
   sound('gameStart');
   return g;
 }

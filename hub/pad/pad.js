@@ -24,6 +24,8 @@ const STRINGS = {
     rotate: 'Turn your phone sideways', reconnecting: 'Reconnecting…', player: 'Player {n}',
     apps: 'Apps', sure: 'Sure?', menu: 'Menu', settings: 'Controller', layout: 'Layout', stick: 'Stick', dpad: 'D-pad',
     vibration: 'Vibration', disconnect: 'Disconnect', close: 'Close',
+    slow: 'Still trying. Keep the code showing on the car’s screen.', moved: 'This phone is the controller in another tab.',
+    add: 'Add a player', showCode: 'Show code', turn: 'Screen won’t turn? Tap here',
   },
   'zh-Hant': {
     title: '手機控制器', code: '代碼', connect: '連線', connecting: '連線中…', retry: '重試',
@@ -36,6 +38,8 @@ const STRINGS = {
     rotate: '請將手機橫放', reconnecting: '重新連線中…', player: '玩家 {n}',
     apps: '應用程式', sure: '確定？', menu: '選單', settings: '控制器', layout: '配置', stick: '搖桿', dpad: '十字鍵',
     vibration: '震動', disconnect: '中斷連線', close: '關閉',
+    slow: '仍在連線，請讓車上螢幕持續顯示代碼。', moved: '這支手機已在另一個分頁當控制器。',
+    add: '加入玩家', showCode: '顯示代碼', turn: '畫面不會轉？點這裡',
   },
   'zh-Hans': {
     title: '手机控制器', code: '代码', connect: '连接', connecting: '连接中…', retry: '重试',
@@ -48,6 +52,8 @@ const STRINGS = {
     rotate: '请将手机横过来', reconnecting: '正在重新连接…', player: '玩家 {n}',
     apps: '应用', sure: '确定？', menu: '菜单', settings: '控制器', layout: '布局', stick: '摇杆', dpad: '十字键',
     vibration: '振动', disconnect: '断开连接', close: '关闭',
+    slow: '仍在连接，请让车上屏幕一直显示代码。', moved: '这部手机已在另一个标签页当控制器。',
+    add: '添加玩家', showCode: '显示代码', turn: '屏幕不会转？点这里',
   },
   de: {
     title: 'Handy-Controller', code: 'Code', connect: 'Verbinden', connecting: 'Verbinde…', retry: 'Nochmal versuchen',
@@ -60,6 +66,8 @@ const STRINGS = {
     rotate: 'Dreh dein Handy quer', reconnecting: 'Verbinde neu…', player: 'Spieler {n}',
     apps: 'Apps', sure: 'Sicher?', menu: 'Menü', settings: 'Controller', layout: 'Layout', stick: 'Stick', dpad: 'Steuerkreuz',
     vibration: 'Vibration', disconnect: 'Trennen', close: 'Schließen',
+    slow: 'Noch dabei. Lass den Code auf dem Bildschirm im Auto stehen.', moved: 'Dieses Handy ist schon in einem anderen Tab der Controller.',
+    add: 'Spieler hinzufügen', showCode: 'Code zeigen', turn: 'Dreht sich nicht? Hier tippen',
   },
   nb: {
     title: 'Mobilkontroller', code: 'Kode', connect: 'Koble til', connecting: 'Kobler til…', retry: 'Prøv igjen',
@@ -72,6 +80,8 @@ const STRINGS = {
     rotate: 'Snu telefonen sidelengs', reconnecting: 'Kobler til igjen…', player: 'Spiller {n}',
     apps: 'Apper', sure: 'Sikker?', menu: 'Meny', settings: 'Kontroller', layout: 'Oppsett', stick: 'Spak', dpad: 'Styrekors',
     vibration: 'Vibrering', disconnect: 'Koble fra', close: 'Lukk',
+    slow: 'Prøver fortsatt. La koden stå på skjermen i bilen.', moved: 'Denne telefonen er kontrolleren i en annen fane.',
+    add: 'Legg til spiller', showCode: 'Vis kode', turn: 'Snur ikke skjermen? Trykk her',
   },
   nl: {
     title: 'Telefooncontroller', code: 'Code', connect: 'Verbinden', connecting: 'Verbinden…', retry: 'Opnieuw',
@@ -84,6 +94,8 @@ const STRINGS = {
     rotate: 'Draai je telefoon op zijn kant', reconnecting: 'Opnieuw verbinden…', player: 'Speler {n}',
     apps: 'Apps', sure: 'Zeker?', menu: 'Menu', settings: 'Controller', layout: 'Indeling', stick: 'Stick', dpad: 'D-pad',
     vibration: 'Trillen', disconnect: 'Verbreken', close: 'Sluiten',
+    slow: 'Nog bezig. Laat de code op het scherm in de auto staan.', moved: 'Deze telefoon is al de controller in een ander tabblad.',
+    add: 'Speler toevoegen', showCode: 'Code tonen', turn: 'Draait het scherm niet? Tik hier',
   },
   ja: {
     title: 'スマホコントローラー', code: 'コード', connect: '接続', connecting: '接続中…', retry: '再試行',
@@ -96,6 +108,8 @@ const STRINGS = {
     rotate: 'スマホを横向きにしてください', reconnecting: '再接続中…', player: 'プレイヤー{n}',
     apps: 'アプリ', sure: '本当に？', menu: 'メニュー', settings: 'コントローラー', layout: 'レイアウト', stick: 'スティック', dpad: '十字キー',
     vibration: '振動', disconnect: '切断', close: '閉じる',
+    slow: 'まだ接続中です。車の画面にコードを表示したままにしてください。', moved: 'このスマホは別のタブでコントローラーになっています。',
+    add: 'プレイヤーを追加', showCode: 'コードを表示', turn: '画面が回らないときはここをタップ',
   },
   ko: {
     title: '휴대폰 컨트롤러', code: '코드', connect: '연결', connecting: '연결 중…', retry: '다시 시도',
@@ -108,6 +122,8 @@ const STRINGS = {
     rotate: '휴대폰을 가로로 돌려 주세요', reconnecting: '다시 연결 중…', player: '플레이어 {n}',
     apps: '앱', sure: '확실해요?', menu: '메뉴', settings: '컨트롤러', layout: '레이아웃', stick: '스틱', dpad: '방향키',
     vibration: '진동', disconnect: '연결 끊기', close: '닫기',
+    slow: '아직 연결 중이에요. 차 화면에 코드를 계속 띄워 두세요.', moved: '이 휴대폰은 다른 탭에서 컨트롤러로 쓰이고 있어요.',
+    add: '플레이어 추가', showCode: '코드 보기', turn: '화면이 안 돌아가나요? 여기를 누르세요',
   },
 };
 
@@ -162,8 +178,9 @@ const demo = new URLSearchParams(location.search).get('demo') === '1';
 let linkModule = null;
 const loadLink = () => (linkModule ||= import(demo ? './demo-link.js' : './link.js').catch(e => { linkModule = null; throw e; }));
 
-const ERRORS = { expired: 'errExpired', full: 'errFull', network: 'errNetwork', nortc: 'errNortc', kicked: 'kicked' };
-let link = null, session = 0, code = '', connected = false, busy = false, error = null;
+const ERRORS = { expired: 'errExpired', full: 'errFull', network: 'errNetwork', nortc: 'errNortc', kicked: 'kicked', moved: 'moved' };
+const SLOW = 12000;   // ms of trying before it says what may be wrong
+let link = null, session = 0, code = '', connected = false, busy = false, error = null, slowTimer = 0;
 let hello = { slot: 0, color: '#ffb547', app: null, layout: 'stick' };
 
 async function connect(c) {
@@ -174,6 +191,9 @@ async function connect(c) {
   showJoin();
   setError(null);
   setBusy(true);
+  // The car answers only while its code shows (and a minute after), so a phone
+  // that scanned a photo of it, or came late, would wait here without a word
+  slowTimer = setTimeout(() => { if (id === session && !connected) showNote('slow'); }, SLOW);
   let mod;
   try { mod = await loadLink(); } catch { if (id === session) ended('failed', 'network'); return; }
   if (id !== session) return;
@@ -221,7 +241,7 @@ function ended(status, reason) {
   releaseWake();
   showJoin();
   setBusy(false);
-  setError(status === 'failed' ? reason || 'network' : reason === 'kicked' ? 'kicked' : null);
+  setError(status === 'failed' ? reason || 'network' : reason === 'kicked' || reason === 'moved' ? reason : null);
   // a dead code shouldn't rejoin on reload
   if (status === 'closed' || reason === 'expired') setHashCode(null);
 }
@@ -276,14 +296,19 @@ function showRtt(ms) {
   el.classList.toggle('bad', ms >= 150);
 }
 
+function setMode(mode) {
+  document.body.classList.toggle('mode-join', mode === 'join');
+  document.body.classList.toggle('mode-pad', mode === 'pad');
+}
+
 function showJoin() {
-  document.body.className = 'mode-join';
+  setMode('join');
   joinEl.hidden = false;
   padEl.hidden = true;
 }
 
 function showPad() {
-  document.body.className = 'mode-pad';
+  setMode('pad');
   joinEl.hidden = true;
   padEl.hidden = false;
   codeInput.blur();
@@ -299,6 +324,7 @@ function setCodeField(d) {
 
 function setBusy(on) {
   busy = on;
+  if (!on) clearTimeout(slowTimer);
   joinEl.classList.toggle('busy', on);
   connectBtn.disabled = on || digits().length !== 6;
   // the same button retries, unless retrying can't help
@@ -310,14 +336,23 @@ function setError(reason) {
   error = reason;
   const el = $('join-error');
   el.hidden = !reason;
+  el.classList.remove('note');
   el.textContent = reason ? t(ERRORS[reason] || 'errNetwork') : '';
   setBusy(busy);
+}
+
+// The same place, for word on a try that's still going
+function showNote(key) {
+  const el = $('join-error');
+  el.hidden = false;
+  el.classList.add('note');
+  el.textContent = t(key);
 }
 
 codeInput.addEventListener('input', () => {
   setCodeField(digits());
   // a new code while one is joining gives up on that one
-  if (busy) { ++session; const l = link; link = null; l?.close(); setBusy(false); }
+  if (busy) { ++session; const l = link; link = null; l?.close(); setBusy(false); setError(null); }
   if (error) setError(null); else setBusy(false);
 });
 
@@ -352,6 +387,17 @@ function applyLayout() {
 
 // ---------- Touch ----------
 
+// With the phone's rotation locked, the page never turns: the controller is
+// then drawn on its side (pad.css, body.turned), its top along the screen's
+// right edge. Touches come in the screen's own directions, so they're turned
+// to match before anything is worked out from them.
+const portrait = matchMedia('(orientation: portrait)');
+const turned = () => portrait.matches && document.body.classList.contains('turned');
+const at = (x, y) => (turned() ? [y, -x] : [x, y]);
+// an element's top left corner and middle, the same way round
+const cornerOf = r => (turned() ? at(r.right, r.top) : [r.left, r.top]);
+const middleOf = r => at(r.left + r.width / 2, r.top + r.height / 2);
+
 const DEAD = 0.12;   // of a stick's radius, so a resting thumb sends 0
 const SLANT = 0.45;  // D-pad: a direction counts past ~27° off the other axis
 const touches = new Map();   // touch id -> what that finger holds
@@ -365,16 +411,18 @@ function start(id, x, y) {
   const zone = el.closest('.zone');
   if (zone && zone.dataset.stick != null && !zone.classList.contains('held')) {
     // the stick's middle goes where the thumb landed, so it starts at rest
-    const rect = zone.getBoundingClientRect(), stick = zone.firstElementChild;
+    const [left, top] = cornerOf(zone.getBoundingClientRect()), stick = zone.firstElementChild;
+    const [ox, oy] = at(x, y);
     zone.classList.add('held');
-    stick.style.left = `${x - rect.left}px`;
-    stick.style.top = `${y - rect.top}px`;
-    touches.set(id, { kind: 'stick', zone, stick, knob: stick.firstElementChild, axis: +zone.dataset.stick, r: +zone.dataset.r, ox: x, oy: y, x: 0, y: 0 });
+    stick.style.left = `${ox - left}px`;
+    stick.style.top = `${oy - top}px`;
+    touches.set(id, { kind: 'stick', zone, stick, knob: stick.firstElementChild, axis: +zone.dataset.stick, r: +zone.dataset.r, ox, oy, x: 0, y: 0 });
   } else if (zone && zone.dataset.dpad != null) {
     const rect = zone.querySelector('.dpad').getBoundingClientRect();
-    const t = { kind: 'dpad', cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2, size: rect.width, bits: 0 };
+    const [cx, cy] = middleOf(rect);
+    const t = { kind: 'dpad', cx, cy, size: rect.width, bits: 0 };
     touches.set(id, t);
-    dpadMove(t, x, y);
+    dpadMove(t, ...at(x, y));
   } else {
     // buttons, or empty space a thumb may slide from onto a button
     touches.set(id, { kind: 'btn', bit: bitAt(el) });
@@ -390,8 +438,8 @@ function bitAt(el) {
 function move(id, x, y) {
   const t = touches.get(id);
   if (!t) return;
-  if (t.kind === 'stick') stickMove(t, x, y);
-  else if (t.kind === 'dpad') dpadMove(t, x, y);
+  if (t.kind === 'stick') stickMove(t, ...at(x, y));
+  else if (t.kind === 'dpad') dpadMove(t, ...at(x, y));
   else t.bit = bitAt(document.elementFromPoint(x, y));
 }
 
@@ -506,7 +554,14 @@ addEventListener('pointerup', e => {
 
 addEventListener('contextmenu', e => { if (e.target !== codeInput) e.preventDefault(); });
 addEventListener('gesturestart', e => e.preventDefault());   // pinch zoom on iPhone
-matchMedia('(orientation: portrait)').addEventListener('change', () => releaseAll());
+portrait.addEventListener('change', () => releaseAll());
+
+// Kept, so a phone with its rotation locked is asked only once
+document.body.classList.toggle('turned', store.get('turned') === '1');
+$('turn').addEventListener('click', () => {
+  store.set('turned', '1');
+  document.body.classList.add('turned');
+});
 
 // ---------- Apps button and menu ----------
 
@@ -546,6 +601,12 @@ $('vib').addEventListener('click', () => {
   store.set('vibrate', vibrateOn ? null : 'off');
   $('vib').setAttribute('aria-checked', vibrateOn);
   buzz(30);
+});
+
+// The code comes up on the car's screen, over the game if one is open
+$('invite').addEventListener('click', () => {
+  link?.invite();
+  sheetEl.hidden = true;
 });
 
 $('disconnect').addEventListener('click', leave);

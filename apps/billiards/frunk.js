@@ -26,6 +26,29 @@ games.onclick = toGames;
 $('menuItems')?.prepend(games);
 const menu = $('menuDropdown');
 
+// ---------- the ⓘ help panel ----------
+
+// Its list is upstream's mouse and keyboard: with a touch screen, the
+// controls there are here instead. (Its picture above the list shows aiming
+// and zooming by touch.)
+const about = $('about-more');
+const helpOpen = () => !!about && !about.hasAttribute('hidden');
+const HELP = [
+  ['Slide the cue', 'Shot power'], ['Hit', 'Shoot'], ['Tap the cue ball', 'Spin'], ['Drag the ball', 'Ball in hand'],
+  ['🎮 Stick, D-pad', 'Aim (D-pad: finely)'], ['🎮 A or B', 'Hold for power, let go to shoot'],
+  ['🎮 Right stick', 'Spin'], ['🎮 X or Y', 'Camera view'], ['🎮 Triggers', 'Zoom'], ['🎮 Start', 'Menu'], ['🎮 Select', 'Help'],
+];
+if (!matchMedia('(hover: hover) and (pointer: fine)').matches) {
+  about?.querySelector('.input-grid')?.replaceChildren(...HELP.map(([how, what]) => {
+    const row = document.createElement('div'), k = document.createElement('kbd'), t = document.createElement('span');
+    row.className = 'help-row';
+    k.textContent = how;
+    t.textContent = what;
+    row.append(k, t);
+    return row;
+  }));
+}
+
 // ---------- controller ----------
 
 // Keys go to the element the game listens on. Each is held while its control
@@ -85,9 +108,21 @@ function tick() {
   now.stickOn = lx > 0.5 || ly > 0.5;
 
   const list = listButtons();
+  if (helpOpen()) {
+    // it covers the table: any button closes it, and nothing reaches the game
+    releaseAll();
+    light(null);
+    if (['shoot', 'camera', 'start', 'help'].some(pressed)) {
+      $('aboutClose')?.click();
+      holdOff = true;
+    }
+    was = now;
+    return;
+  }
   if (list.length) {
     releaseAll();
-    if (!lit || !list.includes(lit)) light(list[0]);
+    // "Concede?" starts on Play on, so a double press doesn't end the game
+    if (!lit || !list.includes(lit)) light(list.find(b => b.dataset.notificationAction === 'concede-cancel') || list[0]);
     const step = pressed('left') || pressed('up') || pressed('stickBack') ? -1
       : pressed('right') || pressed('downPad') || pressed('stickOn') ? 1 : 0;
     if (step) light(list[(list.indexOf(lit) + step + list.length) % list.length]);

@@ -255,7 +255,8 @@ async function render() {
 async function refresh() {
   if (scanning) return scanning;
   scanning = (async () => {
-    $('status').textContent = 'Looking through what\'s stored…';
+    // only over an empty list: the line would push the rows down under a finger
+    if (!$('list').childElementCount) $('status').textContent = 'Looking through what\'s stored…';
     await scan();
     await render();
   })().finally(() => { scanning = null; });
@@ -273,6 +274,11 @@ $('messageOk').onclick = () => { $('message').hidden = true; };
 
 async function clearItems(items) {
   const whole = new Set(), byStore = new Map();
+  // A database that's being cleared of every record is deleted in one step,
+  // which also gives its room back; a shared one loses only these records.
+  // Worked out first: coming back to the tab starts the list over.
+  const leaving = new Map();
+  for (const a of apps.values()) for (const it of a.items) if (it.where === 'idb' && !items.includes(it)) leaving.set(it.db, true);
   for (const it of items) {
     if (it.where === 'local') localStorage.removeItem(it.key);
     else if (it.where === 'cache') {
@@ -284,10 +290,6 @@ async function clearItems(items) {
       byStore.get(g).keys.push(...it.keys);
     }
   }
-  // A database that's being cleared of every record is deleted in one step,
-  // which also gives its room back; a shared one loses only these records
-  const leaving = new Map();
-  for (const a of apps.values()) for (const it of a.items) if (it.where === 'idb' && !items.includes(it)) leaving.set(it.db, true);
   for (const { db } of byStore.values()) if (!leaving.has(db)) whole.add(db);
   for (const name of whole) {
     await new Promise((resolve, reject) => {
@@ -342,6 +344,14 @@ $('clearCancel').onclick = () => { $('clear').hidden = true; };
 async function doClear(a, kinds) {
   $('clear').hidden = true;
   $('status').textContent = `Clearing ${appName(a.id)}…`;
+  // The list can be tapped while storage is being looked through again. Half a
+  // look would miss who else keeps saves in a shared database, and clearing
+  // one game would delete them all, so it's finished first.
+  if (scanning) {
+    await scanning;
+    a = apps.get(a.id) || { ...a, items: [] };
+    $('status').textContent = `Clearing ${appName(a.id)}…`;
+  }
   try {
     await clearItems(a.items.filter(i => kinds.includes(i.kind)));
   } catch (e) {
@@ -425,6 +435,7 @@ async function startBackup() {
   const gen = ++backup.gen;
   const status = t => { if (gen === backup.gen) $('backupStatus').textContent = t; };
   $('backupQr').replaceChildren();
+  $('backupAgain').hidden = true;
   $('backupSheet').hidden = false;
   status('Packing your saves…');
   try {
@@ -459,7 +470,7 @@ async function startBackup() {
       if (document.hidden || gen !== backup.gen) return;
       try {
         const r = await api('poll', { sid: session.sid });
-        if (r.status === 410) { clearInterval(backup.timer); $('backupQr').replaceChildren(); status('The code expired. Tap Done, then Back up saves again.'); return; }
+        if (r.status === 410) { clearInterval(backup.timer); $('backupQr').replaceChildren(); status('The code expired.'); $('backupAgain').textContent = 'Show a new code'; $('backupAgain').hidden = false; return; }
         const { got } = await r.json();
         if (got) { clearInterval(backup.timer); status('Your phone has the backup. Save the file there, then tap Done.'); }
       } catch {}
@@ -468,6 +479,7 @@ async function startBackup() {
     status(e instanceof TypeError || e?.name === 'TimeoutError'
       ? 'Couldn\'t reach frunk.store. Check the connection and try again.'
       : `Couldn't back up: ${e?.message || e}`);
+    if (gen === backup.gen) { $('backupAgain').textContent = 'Try again'; $('backupAgain').hidden = false; }
   }
 }
 
@@ -483,6 +495,7 @@ function endBackup() {
 
 $('backup').onclick = startBackup;
 $('backupDone').onclick = endBackup;
+$('backupAgain').onclick = () => { endBackup(); startBackup(); };
 
 // ---------- restore ----------
 

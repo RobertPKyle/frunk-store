@@ -8,6 +8,12 @@ import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 
 const base = process.argv[2] || 'http://localhost:5173';
+const dev = base.includes('localhost');
+// the apps are on the port after the hub's, as tools/dev.mjs serves them
+const appsBase = process.env.APPS_BASE || (dev ? `http://127.0.0.1:${Number(new URL(base).port) + 1}` : 'https://frunk-apps.vercel.app');
+// The car's screen is 1.53, but Chrome 159 lays a page's frames out at the
+// wrong size when that is emulated, so the checks run at 1 (SCALE=1.53 for the other)
+const SCALE = Number(process.env.SCALE) || 1;
 const shots = new URL('../.e2e/', import.meta.url).pathname;
 mkdirSync(shots, { recursive: true });
 
@@ -17,23 +23,23 @@ const browser = await chromium.launch({
 });
 // The checks run on a screen that has the Full membership, just checked, so
 // the apps that come with it open. The membership checks use outsider().
-const asMember = () => {
-  try { if (/5174|frunk-apps/.test(location.host)) localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {}
+const asMember = host => {
+  try { if (location.host === host) localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {}
 };
 const outsider = options => newContext(options);
 const newContext = browser.newContext.bind(browser);
 browser.newContext = async options => {
   const context = await newContext(options);
-  await context.addInitScript(asMember);
+  await context.addInitScript(asMember, new URL(appsBase).host);
   return context;
 };
 const newPage = browser.newPage.bind(browser);
 browser.newPage = async options => {
   const page = await newPage(options);
-  await page.addInitScript(asMember);
+  await page.addInitScript(asMember, new URL(appsBase).host);
   return page;
 };
-const page = await browser.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1.53, hasTouch: true });
+const page = await browser.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: SCALE, hasTouch: true });
 
 // Serve CelesTrak orbit data from a local copy refreshed at most once a day:
 // CelesTrak blocks clients that download the same data too often.
@@ -84,8 +90,6 @@ async function clickTo(button, target) {
 }
 // what the hub's grid shows: the listed apps, then the partner games (partner entries with tags)
 const gridApps = catalog => [...catalog.apps.filter(app => !app.unlisted), ...(catalog.partners ?? []).filter(p => p.tags)];
-const dev = base.includes('localhost');
-const appsBase = process.env.APPS_BASE || (dev ? 'http://127.0.0.1:5174' : 'https://frunk-apps.vercel.app');
 async function openFromHub(name) {
   await page.goto(base + '/');
   await page.waitForSelector('.card');
@@ -1773,10 +1777,10 @@ const idbKeys = (frame, name, store) => frame.evaluate(([name, store]) => new Pr
 // ---------- memberships ----------
 // Against the dev server's pretend Stripe and made-up wallets (tools/stripe-stub.mjs)
 
-const APPS = 'http://127.0.0.1:5174';
+const APPS = appsBase;
 const CAR = { viewport: { width: 773, height: 601 }, hasTouch: true };
 const PHONE = { viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true };
-const pretend = !process.argv[2] && (await fetch(`${APPS}/api/members?op=dev-wallet`, { method: 'POST', body: '{}' }).then(r => r.ok, () => false));
+const pretend = dev && (await fetch(`${APPS}/api/members?op=dev-wallet`, { method: 'POST', body: '{}' }).then(r => r.ok, () => false));
 const needPretend = () => { if (!pretend) throw new Error('SKIP: needs the dev server started with FRUNK_FAKE=1'); };
 
 // Runs fn(car, phone) with fresh ones, which aren't members
@@ -4756,7 +4760,7 @@ await check('fheroes2 plays the player\'s Heroes II files by touch and keeps its
   // the car's 1.53 pixel ratio for the hub only (its cross-origin frame
   // reports 1), and SDL misses taps in that mix. With a real 1.53 ratio
   // (Chrome's --force-device-scale-factor), taps work in the frame too.
-  const game = await browser.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1.53, hasTouch: true });
+  const game = await browser.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: SCALE, hasTouch: true });
   game.on('pageerror', e => errors.push(`fheroes2 page: ${e.message}`));
   try {
     await game.goto(`${appsBase}/fheroes2/`);
@@ -4825,8 +4829,8 @@ await check('openarena plays a bot match with touch and a controller, and keeps 
     args: ['--enable-gpu', `--use-angle=${process.env.OA_ANGLE || 'gl'}`, '--ignore-gpu-blocklist'],
   });
   try {
-    const p = await gpu.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1.53, hasTouch: true });
-    await p.addInitScript(asMember);
+    const p = await gpu.newPage({ viewport: { width: 773, height: 601 }, deviceScaleFactor: SCALE, hasTouch: true });
+    await p.addInitScript(asMember, new URL(appsBase).host);
     p.on('pageerror', e => errors.push(`openarena pageerror: ${e.message}`));
     p.on('console', m => { if (m.type() === 'error') errors.push(`openarena console: ${m.text()}`); });
     const app = () => p.frameLocator('#frame');
@@ -5355,7 +5359,7 @@ await check('a place from the car\'s location follows the car', async () => {
 await check('an app and the hub\'s icons, seen once, open again with no connection', async () => {
   // a browser that has never been here: the app's files load before its
   // service worker runs, and are handed to it once it does
-  const context = await browser.newContext({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1.53, hasTouch: true });
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 }, deviceScaleFactor: SCALE, hasTouch: true });
   try {
     const p = await context.newPage();
     await p.goto(base + '/app/sleep');
@@ -6036,7 +6040,7 @@ await check('pinball plays offline after one visit', async () => {
     await p.addInitScript(() => { try { localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {} });
     await p.goto(`${appsBase}/pinball/`);
     const urls = ['/pinball/', '/pinball/app.js', '/pinball/game.js', '/pinball/physics.js', '/pinball/table.js', '/pinball/render.js',
-      '/pinball/sound.js', '/_shared/members.js', '/_shared/plans.js', '/_shared/qr.js', '/_shared/inputswap.js', '/_shared/padmenu.js', '/sw-register.js'];
+      '/pinball/sound.js', '/_shared/members.js', '/_shared/plans.js', '/_shared/qr.js', '/_shared/inputswap.js', '/_shared/padmenu.js', '/_shared/gamepage.js', '/sw-register.js'];
     for (let tries = 0; ; tries++) {
       const missing = await p.evaluate(async urls => {
         const hits = await Promise.all(urls.map(url => caches.match(url)));

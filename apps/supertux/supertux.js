@@ -333,6 +333,15 @@ function applyInput(mode) {
 }
 const input = inputSwap({ id: 'supertux', button: $('inputBtn'), start: touchFirst ? 'touch' : 'pad', apply: mode => applyInput(mode) });
 
+// Until the player picks one with the button, the controls follow what they
+// play with: a controller hides the ones on the screen, a touch brings them back
+function followPads() {
+  if (input.mode === 'pad' || input.pinned) return;
+  const used = p => p.buttons.some(b => b.pressed) || (p.mapping === 'standard' && p.axes.some(a => Math.abs(a) > 0.6));
+  if ((navigator.getGamepads?.() ?? []).some(p => p && used(p))) input.auto('pad');
+}
+$('screen').addEventListener('touchstart', () => input.auto('touch'), { capture: true, passive: true });
+
 // Whether the game's own stack (main() and its loop) is the one running.
 // Only it can wait for data: anything else that runs the game's code (the
 // page's calls below, SDL's event handlers) is outside it, where a read
@@ -390,6 +399,7 @@ Object.assign(window, {
 async function play() {
   if (started) return;
   started = true;
+  followPads();   // started with a controller: no touch controls from the first frame on
   for (const b of [$('play'), $('play2')]) b.disabled = true;
   try { navigator.storage?.persist?.(); } catch {}
   loading('Getting ready…', null);
@@ -452,6 +462,7 @@ function start() {
         each(to - from, i => load(from + i).catch(() => {}), 2);
       }
       stats.frames = (stats.frames || 0) + 1;
+      followPads();
       inGame = true;
       resolve();
     }))),
@@ -517,8 +528,11 @@ setInterval(() => {
 
 // ---------- leaving ----------
 
+// The game writes its options itself when the Options menu closes, and its
+// progress as it goes; this only gets those files into IndexedDB. (Don't call
+// the engine's save_config from here: outside the game's own stack it aborts,
+// and hiding the page then ended the game.)
 async function save() {
-  call('save_config');
   await syncfs();
 }
 

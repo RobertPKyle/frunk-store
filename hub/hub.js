@@ -4,7 +4,7 @@
 
 import { LANGS, EN_UI } from './i18n.js';
 import { startTokens, tokensLangChanged } from './tokens.js';
-import { initPad, padApp, padSheetOpen } from './padlink.js';
+import { initPad, padApp, padAppShown, padSheetOpen, padToast } from './padlink.js';
 
 const grid = document.getElementById('grid');
 const partnersBox = document.getElementById('partners');
@@ -19,7 +19,8 @@ const runner = document.getElementById('runner');
 let frame = document.getElementById('frame');
 const loading = document.getElementById('loading');
 const slowLoad = document.getElementById('slowLoad');
-let slowTimer;
+const slowRetry = document.getElementById('slowRetry');
+let slowTimer, retryTimer;
 
 let catalog;
 let appsOrigin;
@@ -44,6 +45,7 @@ let filter = store.get('filter', 'all');
 const RECENT = 3;          // apps in the Recent row: as many as fit across the car's screen
 const NEWS_DAYS = 14;      // how long an app's "added" or "updated" date in the catalog earns it a badge
 const SLOW_LOAD = 8000;    // ms before the spinner says the app is still loading
+const STUCK_LOAD = 20000;  // ms before it offers to start over
 
 // Local dev (tools/dev.mjs) serves apps on the next port. 127.0.0.1 is a
 // different site from localhost, which mirrors production isolation.
@@ -523,16 +525,32 @@ function launch(id, byKey = false) {
 // Navigating a single frame from app to app (or to about:blank) adds entries
 // to the browser history, and then the Apps button's history.back() only
 // moved the frame back a page instead of closing the app.
-function freshFrame() {
+function freshFrame(app) {
   const next = frame.cloneNode(false);
   next.removeAttribute('src');
   next.addEventListener('load', () => {
     try { if (next.contentWindow.location.href === 'about:blank') return; } catch {}   // the app's origin can't be read
     loading.hidden = true;
     if (keysToApp) next.focus();
+    if (app && !lockChip(app).length) padAppShown(app);   // not over the app's membership screen
   });
   frame.replaceWith(next);
   frame = next;
+}
+
+// The app's page into a fresh frame, with the splash saying so when it's slow.
+// A request lost on a weak signal can hang for minutes, so after a while a
+// button starts it over.
+function loadApp(app) {
+  slowLoad.hidden = slowRetry.hidden = true;
+  clearTimeout(slowTimer);
+  clearTimeout(retryTimer);
+  slowTimer = setTimeout(() => { slowLoad.hidden = false; }, SLOW_LOAD);
+  retryTimer = setTimeout(() => { slowRetry.hidden = false; }, STUCK_LOAD);
+  slowRetry.onclick = () => loadApp(app);
+  freshFrame(app);
+  // an app that has its own translations is told the hub's language
+  frame.src = appsOrigin + app.path + (app.langs?.includes(lang) ? `#lang=${lang}` : '');
 }
 
 // The home page's title in index.html. An app's own page (pages.mjs) has a
@@ -553,18 +571,13 @@ function openApp(id, { push }) {
   loading.querySelector('.splash-name').textContent = appName(app);
   loading.querySelector('.splash-tagline').textContent = appTagline(app);
   loading.hidden = false;
-  slowLoad.hidden = true;
-  clearTimeout(slowTimer);
-  slowTimer = setTimeout(() => { slowLoad.hidden = false; }, SLOW_LOAD);
   opened++;
   saveOnClose = false;
   if (!app.unlisted) remember(id);
   stayAwake(app.tags.includes('Game'));
   // focus left on the card behind the app: Enter or Space meant for the game would open it again
   document.activeElement?.blur();
-  freshFrame();
-  // an app that has its own translations is told the hub's language
-  frame.src = appsOrigin + app.path + (app.langs?.includes(lang) ? `#lang=${lang}` : '');
+  loadApp(app);
   runner.hidden = false;
   padApp(app);
   document.title = `${appName(app)} · frunk.store`;
@@ -575,6 +588,7 @@ function closeApp() {
   padApp(null);
   document.title = HOME_TITLE;
   clearTimeout(slowTimer);
+  clearTimeout(retryTimer);
   stayAwake(false);
   renderRecent();
   // unload the app so it stops using CPU and memory
@@ -655,15 +669,19 @@ if (document.documentElement.requestFullscreen) {
 
 // Browsing with a controller, or arrow keys: the D-pad or left stick moves
 // between the chips, recent apps and cards, A opens the one in focus, and X
-// or Y stars a card as a favorite (the stars aren't stops of their own). The
-// controller is read only while the hub itself is showing, never while an
-// app runs, so a game's input stays its own. The focused card is lit by
-// the .padnav class, since a ring from focus() alone isn't shown after a tap.
+// or Y stars a card as a favorite (the stars aren't stops of their own), and
+// the shoulder buttons go through the category chips. While an app runs, its
+// input stays its own: the hub only looks for Select and Start held down
+// together, which closes the app, so a player in the back needn't reach for
+// the screen. The focused card is lit by the .padnav class, since a ring from
+// focus() alone isn't shown after a tap.
 const NAV = '#partners .partner, #featured .slide, #filters .chip, #recent .recent-app, #grid .card';
 const DEAD = 0.5;          // stick travel before it counts as a direction
 const REPEAT = [400, 130]; // ms held before the first and the next repeats
 let padNav = false, lastNav = null;
-let padDir = null, padRepeat = 0, padA = false, padY = false;
+const HOLD_HOME = 1500;    // ms Select and Start are held to close an app
+let padDir = null, padRepeat = 0, padA = false, padY = false, padSide = 0;
+let homeFrom = 0;          // when they went down; Infinity once they've done their job
 
 function navItems() {
   return [...document.querySelectorAll(NAV)].filter(n => n.offsetParent !== null);
@@ -714,39 +732,87 @@ function move(dir) {
   next.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
+// What the controllers hold down, all of them together, so any player can
+// pick. The car lists a controller twice, raw and as a "Tesla Virtual Gamepad"
+// with the standard layout: the standard ones are read when there are any. A
+// and B are swapped from the usual numbering there, so either face button opens.
+function readPads() {
+  const all = [...navigator.getGamepads()].filter(Boolean);
+  const std = all.filter(p => p.mapping === 'standard');
+  const out = { dir: null, a: false, star: false, side: 0, home: false };
+  for (const pad of std.length ? std : all.slice(0, 1)) {
+    const [x = 0, y = 0] = pad.axes;
+    const down = i => !!pad.buttons[i]?.pressed;
+    const on = i => std.length > 0 && down(i);
+    out.dir ??= on(12) || y < -DEAD ? 'up' : on(13) || y > DEAD ? 'down' : on(14) || x < -DEAD ? 'left' : on(15) || x > DEAD ? 'right' : null;
+    out.a ||= down(0) || down(1);
+    // X or Y stars the card in focus; either, as the car may swap them as it does A and B
+    out.star ||= down(2) || down(3);
+    out.side ||= on(5) - on(4);
+    // these two and nothing else, as some games use them along with others
+    out.home ||= on(8) && on(9) && !pad.buttons.some((b, i) => b.pressed && i !== 8 && i !== 9);
+  }
+  return out;
+}
+
+function holdHome(held, now) {
+  if (!held) { homeFrom = 0; return; }
+  homeFrom ||= now;
+  if (now - homeFrom > 400) padToast(t('holdHome'));
+  if (now - homeFrom < HOLD_HOME) return;
+  homeFrom = Infinity;
+  document.getElementById('home').click();
+}
+
+// The first few apps opened with a controller say how to come back with it
+// (a phone has a button for that)
+function tellHoldHome() {
+  const told = store.get('holdTold', 0);
+  if (told >= 3 || ![...navigator.getGamepads()].some(p => p?.mapping === 'standard' && !p.id.includes('frunk.store'))) return;
+  store.set('holdTold', told + 1);
+  padToast(t('holdTip'), undefined, 5000);
+}
+
+function sideChip(step) {
+  const chips = [...filterRow.children];
+  const at = chips.findIndex(c => c.getAttribute('aria-pressed') === 'true');
+  const next = chips[(at + step + chips.length) % chips.length];
+  next.click();
+  setPadNav(true);
+  lastNav = null;
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: 'nearest' });
+}
+
 function pollPads() {
-  // while an app runs, only a look now and then for when the hub is back
-  if (!runner.hidden || document.hidden) { padDir = null; setTimeout(pollPads, 500); return; }
+  if (!runner.hidden || document.hidden) {
+    padDir = null;
+    padA = padY = true;   // a button still held when the hub is back isn't a press there
+    padSide = 1;
+    if (!document.hidden) holdHome(readPads().home, performance.now());
+    setTimeout(pollPads, 150);
+    return;
+  }
   requestAnimationFrame(pollPads);
+  homeFrom = 0;
   if (!langMenu.hidden) { padDir = null; return; }
   // the phone controller's sheet sits over the list: nothing behind it moves
   // or opens, and a button still held when it closes doesn't count as a press
-  if (padSheetOpen()) { padDir = null; padA = padY = true; return; }
-  // The car lists a controller twice, raw and as a "Tesla Virtual Gamepad"
-  // with the standard layout: read the standard one. Its A and B are
-  // swapped from the usual numbering there, so either face button opens.
-  const pads = [...navigator.getGamepads()].filter(Boolean);
-  const pad = pads.find(p => p.mapping === 'standard') || pads[0];
-  let dir = null, a = false, star = false;
-  if (pad) {
-    const [x = 0, y = 0] = pad.axes;
-    const on = i => pad.mapping === 'standard' && !!pad.buttons[i]?.pressed;
-    if (on(12) || y < -DEAD) dir = 'up';
-    else if (on(13) || y > DEAD) dir = 'down';
-    else if (on(14) || x < -DEAD) dir = 'left';
-    else if (on(15) || x > DEAD) dir = 'right';
-    a = !!(pad.buttons[0]?.pressed || pad.buttons[1]?.pressed);
-    // X or Y stars the card in focus; either, as the car may swap them as it does A and B
-    star = !!(pad.buttons[2]?.pressed || pad.buttons[3]?.pressed);
-  }
+  if (padSheetOpen()) { padDir = null; padA = padY = true; padSide = 1; return; }
+  const { dir, a, star, side } = readPads();
   const now = performance.now();
   if (dir && (dir !== padDir || now >= padRepeat)) {
     padRepeat = now + REPEAT[dir === padDir ? 1 : 0];
     move(dir);
   }
   padDir = dir;
-  if (a && !padA && padNav && navItems().includes(document.activeElement)) document.activeElement.click();
+  if (a && !padA && padNav && navItems().includes(document.activeElement)) {
+    document.activeElement.click();
+    if (!runner.hidden) tellHoldHome();
+  }
   padA = a;
+  if (side && !padSide) sideChip(side);
+  padSide = side;
   const card = document.activeElement;
   if (star && !padY && padNav && card?.matches('#grid .card')) card.nextElementSibling.click();
   padY = star;

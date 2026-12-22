@@ -99,6 +99,7 @@
     "inputController": "建議用控制器",
     "inputBoth": "觸控或控制器",
     "slowLoad": "仍在載入，訊號較弱時可能會比較慢。",
+    "slowRetry": "重試",
     "padBtn": "手機控制器",
     "padTitle": "手機控制器",
     "padDone": "完成",
@@ -116,7 +117,11 @@
     "padAway": "重新連線中…",
     "padRemove": "移除",
     "padJoined": "玩家 {n} 的手機已連線",
-    "padLeft": "玩家 {n} 的手機已離開"
+    "padLeft": "玩家 {n} 的手機已離開",
+    "padReady": "準備好了。在手機上按 A 開始，或掃描條碼加入玩家。",
+    "padOffer": "沒有控制器？用手機就行。",
+    "holdHome": "繼續按住即可返回 App 清單",
+    "holdTip": "同時按住 Select + Start 可返回 App 清單"
   },
   "tags": {
     "Game": "遊戲",

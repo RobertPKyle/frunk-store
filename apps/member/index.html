@@ -22,6 +22,10 @@
   button { min-height: 52px; padding: 10px 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
   button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   .fine { margin: 16px 0 0; font-size: 14px; }
+  .panel { width: min(720px, 100%); }
+  /* under the text beside the code */
+  .panel > button { margin: 14px 0 0 266px; }
+  @media (max-width: 620px) { .panel > button { width: 100%; margin-left: 0; } }
 </style>
 </head>
 <body>
@@ -39,13 +43,26 @@ function el(tag, props = {}, ...children) {
   return n;
 }
 
+// A member shows a code to change the plan from the phone, and can go back.
+// The panel stops waiting for a phone once its box is off the page.
+let code = false;
 async function join() {
-  await joinPanel(main, { from: 'member', title: 'Open the rest of frunk.store' });
+  const m = member.get(), box = el('div');
+  code = !!m;
+  main.replaceChildren(el('div', { className: 'panel' }, box));
+  const joined = joinPanel(box, { from: 'member', title: m ? 'Your membership, on your phone' : 'Open the rest of frunk.store' });
+  if (m) {
+    const back = el('button', { type: 'button', textContent: 'Back' });
+    back.onclick = show;
+    box.after(back);
+  }
+  await joined;
   show();
 }
 
 function show() {
   const m = member.get();
+  code = false;
   tellHub();
   if (!m) return join();
   const apps = Object.entries(PLANS).filter(([tier]) => covers(m.tier, tier)).flatMap(([, plan]) => Object.values(plan.apps));
@@ -67,7 +84,7 @@ function show() {
 }
 
 show();
-if (member.get()) recheck().then(ok => { if (ok !== null) show(); });
+if (member.get()) recheck().then(ok => { if (ok === false || (ok && !code)) show(); });
 </script>
 <script src="/sw-register.js"></script>
 </body>

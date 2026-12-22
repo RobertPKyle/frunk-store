@@ -99,6 +99,7 @@
     "inputController": "建议用手柄",
     "inputBoth": "触控或手柄",
     "slowLoad": "仍在加载，信号较弱时可能会比较慢。",
+    "slowRetry": "重试",
     "padBtn": "手机控制器",
     "padTitle": "手机控制器",
     "padDone": "完成",
@@ -116,7 +117,11 @@
     "padAway": "正在重新连接…",
     "padRemove": "移除",
     "padJoined": "玩家 {n} 的手机已连接",
-    "padLeft": "玩家 {n} 的手机已断开"
+    "padLeft": "玩家 {n} 的手机已断开",
+    "padReady": "准备好了。在手机上按 A 开始，或扫描二维码添加玩家。",
+    "padOffer": "没有手柄？用手机就行。",
+    "holdHome": "继续按住即可返回应用列表",
+    "holdTip": "同时按住 Select + Start 可返回应用列表"
   },
   "tags": {
     "Game": "游戏",
