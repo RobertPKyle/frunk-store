@@ -36,7 +36,7 @@ const ROOM_KEY = 'hub.padRoom';
 
 // Apps whose controls are a D-pad and a few buttons: the phone shows a D-pad
 // for them. Every other app gets the analog stick layout.
-const DPAD = new Set(['retro', 'arcade', 'tic80', 'keen1', 'keen4', 'cosmo', 'duke2', 'hocus', 'critter', 'roguerogue', 'sopwith', 'rocks', 'supertux', 'ascii', 'puzzles', 'mahjong', 'solitaire', 'cards', 'chess', 'stockfish', 'pinball', 'text', 'adventure', 'wagon', 'city', 'openttd', 'fheroes2']);
+const DPAD = new Set(['retro', 'arcade', 'tic80', 'keen1', 'keen4', 'cosmo', 'duke2', 'hocus', 'critter', 'roguerogue', 'sopwith', 'rocks', 'supertux', 'ascii', 'puzzles', 'mahjong', 'solitaire', 'cards', 'chess', 'stockfish', 'pinball', 'bombarena', 'text', 'adventure', 'wagon', 'city', 'openttd', 'fheroes2']);
 
 const $ = id => document.getElementById(id);
 const now = () => performance.now();
@@ -432,6 +432,8 @@ addEventListener('message', e => {
   else if (e.data?.frunk === 'pad-rumble') rumble(e.data.slot | 0, e.data);
   // a game was just switched to Controller with none there (_shared/inputswap.js)
   else if (e.data?.frunk === 'pad-offer') showOffer();
+  // a game's own "Add phones" button (Bomb Arena)
+  else if (e.data?.frunk === 'pad-sheet') openSheet();
 });
 
 // ---------- session summaries ----------
@@ -560,6 +562,9 @@ function openSheet() {
   $('padClose').focus();
   render();
   showCode();
+  // it covers the game: one that knows of this pauses (Bomb Arena)
+  const w = opts.frame()?.contentWindow;
+  if (w && appInfo.id) { try { w.postMessage({ frunk: 'pad-sheet-open' }, opts.appsOrigin()); } catch {} }
 }
 
 function closeSheet() {

@@ -4,7 +4,7 @@
     { "id": "consoles", "apps": ["retro", "arcade", "tic80"] },
     { "id": "shooters", "apps": ["doom", "wolf3d", "duke3d", "quake", "heretic", "rott", "blake", "openarena"] },
     { "id": "platformers", "apps": ["keen1", "keen4", "cosmo", "duke2", "hocus", "supertux", "roguerogue"] },
-    { "id": "arcade", "apps": ["pinball", "breakout","critter", "sopwith", "neverball", "neverputt", "billiards", "webq3-memecoin", "webq3-surge"] },
+    { "id": "arcade", "apps": ["bombarena", "pinball", "breakout","critter", "sopwith", "neverball", "neverputt", "billiards", "webq3-memecoin", "webq3-surge"] },
     { "id": "puzzles", "apps": ["puzzles", "solitaire", "cards", "chess", "stockfish", "mahjong", "pokeguess", "rocks"] },
     { "id": "strategy", "apps": ["openttd", "city", "fheroes2", "blocks", "craft4k", "hoodfellas"] },
     { "id": "adventure", "apps": ["adventure", "text", "ascii", "wagon"] },
@@ -761,6 +761,20 @@
       "path": "/pinball/",
       "icon": "/pinball/icon.svg",
       "added": "2026-12-10",
+      "input": "both",
+      "tags": [
+        "Game",
+        "Offline"
+      ]
+    },
+    {
+      "id": "bombarena",
+      "name": "Bomb Arena",
+      "tier": "full",
+      "tagline": "A party battle in a parking lot: drop bombs, blow up crates for power-ups and be the last car standing. Up to four players with phones or controllers, and bots for the empty seats.",
+      "path": "/bombarena/",
+      "icon": "/bombarena/icon.svg",
+      "added": "2026-12-23",
       "input": "both",
       "tags": [
         "Game",

@@ -6059,6 +6059,140 @@ await check('pinball plays offline after one visit', async () => {
   }
 });
 
+// Several players at once for Bomb Arena: phones as phonepad.js shows them, and
+// a controller as the car lists it (the device and its Tesla copy)
+const partyPads = () => {
+  const pad = (id, mapping, index) => ({ id, index, mapping, connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) });
+  window.party = { phone2: [pad('Phone gamepad 2 (frunk.store) (STANDARD GAMEPAD)', 'standard', 4)], phone3: [pad('Phone gamepad 3 (frunk.store) (STANDARD GAMEPAD)', 'standard', 5)], pad: [pad('raw', '', 0), pad('Tesla Virtual Gamepad', 'standard', 1)] };
+  window.fakePads = [];
+  window.plug = (who, on = true) => { window.fakePads = window.fakePads.filter(p => !window.party[who].includes(p)); if (on) window.fakePads.push(...window.party[who]); };
+  window.hold = (who, b, on) => { for (const p of window.party[who]) Object.assign(p.buttons[b], { pressed: on, value: on ? 1 : 0 }); };
+  window.press = async (who, b) => { window.hold(who, b, true); await new Promise(r => setTimeout(r, 120)); window.hold(who, b, false); await new Promise(r => setTimeout(r, 120)); };
+};
+const arena = () => page.frames().find(f => f.url().includes('/bombarena/'));
+const arenaUntil = async (what, fn, arg, ms = 10000) => {
+  try { await arena().waitForFunction(fn, arg, { timeout: ms }); }
+  catch { throw new Error(`no ${what}: ${JSON.stringify(await arena().evaluate(() => window.bombarena.state()))}`); }
+};
+
+await check('bomb arena plays by touch: drives, drops a bomb, pauses', async () => {
+  await openFromHub(/^Bomb Arena$/);
+  await arena().evaluate(() => { localStorage.removeItem('frunk.bombarena.prefs'); location.reload(); });
+  const app = appFrame();
+  await app.locator('.seat.human', { hasText: 'You' }).waitFor();
+  await page.screenshot({ path: shots + 'bombarena-lobby.png' });
+  await app.locator('#play').click();
+  await arenaUntil('round under way', () => window.bombarena.game?.phase === 'play');
+  // the lot emptied, so the way is clear
+  await arena().evaluate(() => { const g = window.bombarena.game; g.crate.fill(0); g.hidden.fill(0); for (const i of [1, 2, 3]) g.setSeat(i, { kind: 'human' }); });
+  const touch = (type, fx, fy, id) => arena().evaluate(([type, fx, fy, id]) => {
+    const f = document.getElementById('field'), r = f.getBoundingClientRect();
+    f.dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * fx, clientY: r.top + r.height * fy, pointerId: id, pointerType: 'touch', bubbles: true, cancelable: true }));
+  }, [type, fx, fy, id]);
+  await touch('pointerdown', 0.2, 0.6, 5);
+  await touch('pointermove', 0.35, 0.6, 5);
+  await arenaUntil('drive to the right', () => window.bombarena.game.cars[0].x > 2);
+  await touch('pointerdown', 0.8, 0.8, 6);
+  await touch('pointerup', 0.8, 0.8, 6);
+  await arenaUntil('bomb', () => window.bombarena.game.bombs.some(b => b.seat === 0));
+  await page.screenshot({ path: shots + 'bombarena.png' });
+  await touch('pointerup', 0.35, 0.6, 5);
+  await arenaUntil('stop', () => window.bombarena.game.cars[0].in.x === 0);
+  await app.locator('#pauseBtn').click();
+  await app.locator('#pause').waitFor();
+  const t = await arena().evaluate(() => window.bombarena.game.t);
+  await page.waitForTimeout(400);
+  if (await arena().evaluate(() => window.bombarena.game.t) !== t) throw new Error('the game ran while paused');
+  await app.locator('#resumeBtn').click();
+  await arenaUntil('resume', t => window.bombarena.game.t > t, t);
+  // a phone that joins now takes a bot's car, not the one driven by touch
+  await arena().evaluate(partyPads);
+  await arena().evaluate(async () => { window.plug('phone2'); await window.press('phone2', 0); });
+  await arenaUntil('phone beside the touch player', () => window.bombarena.state().seats.join() === 'screen,phone2,,');
+});
+
+await check('bomb arena seats phones by color and a controller once, and a phone takes over a bot in mid-round', async () => {
+  await openFromHub(/^Bomb Arena$/);
+  const app = appFrame();
+  await app.locator('#play').waitFor();
+  await arena().evaluate(partyPads);
+  const seats = () => arena().evaluate(() => window.bombarena.state().seats.join());
+  const is = async want => { for (const t = Date.now(); Date.now() - t < 4000; await page.waitForTimeout(60)) if (await seats() === want) return; throw new Error(`seats ${await seats()}, not ${want}`); };
+  await is('screen,,,');
+  await arena().evaluate(async () => { window.plug('pad'); await window.press('pad', 1); });
+  await is('pad1,,,');   // in the seat the screen gave up, and only once
+  await arena().evaluate(async () => { window.plug('phone2'); await window.press('phone2', 0); });
+  await is('pad1,phone2,,');
+  // its press only took the seat. The next one is on Start
+  if (await arena().evaluate(() => window.bombarena.game)) throw new Error('joining started the match');
+  await arena().evaluate(() => window.press('phone2', 0));
+  await arenaUntil('match', () => window.bombarena.game?.phase === 'play');
+  await arena().evaluate(() => { const g = window.bombarena.game; g.crate.fill(0); g.hidden.fill(0); window.hold('pad', 13, true); window.hold('phone2', 14, true); });
+  await arenaUntil('both cars moving', () => { const [a, b] = window.bombarena.game.cars; return a.y > 1 && b.x < 11; });
+  await arena().evaluate(() => { window.hold('pad', 13, false); window.hold('phone2', 14, false); });
+  await arena().evaluate(async () => { window.plug('phone3'); await window.press('phone3', 0); });
+  await is('pad1,phone2,phone3,');
+  if (!(await arena().evaluate(() => window.bombarena.game.cars[2].human))) throw new Error('the bot still drives');
+  await page.screenshot({ path: shots + 'bombarena-phones.png' });
+  // gone: a bot drives on. Back: its own car again
+  await arena().evaluate(() => window.plug('phone3', false));
+  await is('pad1,phone2,,');
+  if (!(await arena().evaluate(() => window.bombarena.game.cars[2].bot))) throw new Error('nobody drives');
+  await arena().evaluate(async () => { window.plug('phone3'); await window.press('phone3', 0); });
+  await is('pad1,phone2,phone3,');
+  await arena().evaluate(() => window.press('phone2', 9));
+  await app.locator('#pause').waitFor();
+  await arena().evaluate(() => window.press('pad', 9));
+  await app.locator('#pause').waitFor({ state: 'hidden' });
+});
+
+await check('bomb arena plays a match to the end and counts it', async () => {
+  await openFromHub(/^Bomb Arena$/);
+  const app = appFrame();
+  await arena().evaluate(() => localStorage.removeItem('frunk.bombarena.stats'));
+  await app.locator('[data-key="wins:3"]').click();
+  await app.locator('[data-key="arena:all"]').click();
+  await app.locator('#play').click();
+  for (let round = 1; round <= 3; round++) {
+    await arenaUntil(`round ${round}`, n => window.bombarena.game.round === n && window.bombarena.game.phase === 'play', round, 12000);
+    // everyone but the player caught in a fire
+    await arena().evaluate(() => { const g = window.bombarena.game; g.cars[0].safe = 9999; for (const c of g.cars.slice(1)) { c.shield = false; g.flame[g.cellOf(c)] = 9; g.flameSeat[g.cellOf(c)] = 0; } });
+    if (round < 3) await app.locator('#round').waitFor();
+  }
+  await app.locator('#over').waitFor();
+  if (!/Amber wins the match/.test(await app.locator('#overTitle').textContent())) throw new Error(await app.locator('#overTitle').textContent());
+  await page.screenshot({ path: shots + 'bombarena-over.png' });
+  const stats = await arena().evaluate(() => JSON.parse(localStorage.getItem('frunk.bombarena.stats')));
+  if (stats?.matches !== 1 || stats.won !== 1) throw new Error(`counted ${JSON.stringify(stats)}`);
+  await app.locator('#doneBtn').click();
+  await app.locator('#record', { hasText: '1 match' }).waitFor();
+});
+
+await check('bomb arena plays offline after one visit', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 } });
+  try {
+    const p = await context.newPage();
+    await p.goto(`${appsBase}/bombarena/`);
+    const urls = ['/bombarena/', ...['app', 'arena', 'bot', 'game', 'render', 'sound'].map(n => `/bombarena/${n}.js`),
+      '/_shared/members.js', '/_shared/plans.js', '/_shared/qr.js', '/_shared/gamepage.js', '/_shared/phonepad.js', '/sw-register.js'];
+    for (let tries = 0; ; tries++) {
+      const missing = await p.evaluate(async urls => {
+        const hits = await Promise.all(urls.map(url => caches.match(url)));
+        return urls.filter((_, i) => !hits[i]);
+      }, urls);
+      if (!missing.length) break;
+      if (tries === 120) throw new Error(`not cached: ${missing}`);
+      await p.waitForTimeout(250);
+    }
+    await context.setOffline(true);
+    await p.reload();
+    await p.locator('#play').click();
+    await p.waitForFunction(() => window.bombarena.game?.phase === 'play');
+  } finally {
+    await context.close();
+  }
+});
+
 await check('no console or page errors', async () => {
   // headless Chrome may log a GPU stall warning for readPixels; ignore those
   const real = errors.filter(e => !/GPU stall|swiftshader/i.test(e));

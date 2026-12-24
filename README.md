@@ -192,7 +192,7 @@ unlike the Tesla app's own controller (Ryzen cars and Tesla Arcade only).
 
 ## Memberships
 
-Most apps are free. Twenty-three come with a monthly plan, Basic ($10) or Full
+Most apps are free. Twenty-four come with a monthly plan, Basic ($10) or Full
 ($25, everything), or with Full for as long as a wallet holds $100 of
 $FRUNK. `apps/_shared/plans.js` has the plans, their prices and apps; the hub's
 `catalog.json` has a matching `"tier"` on each for its chip, and an e2e check
@@ -1361,6 +1361,24 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   (multiball, jackpot, ball save, tilt, extra ball, game over). It held 60
   fps with Chrome's CPU slowed 4.5 times. Full tier. Not yet tried in the
   car.
+- `apps/bombarena`: Bomb Arena, written for this site: a top-down party battle
+  on a 13x11 grid. Four toy cars drive around a parking lot, drop bombs out of
+  their frunks, blow up crates for power-ups (extra bomb, longer blast, speed,
+  kick, pierce, shield, and a gremlin that curses whoever takes it), and the
+  last car standing wins. After 90 seconds blocks fall from the edges inwards. A knocked-out player drives around the rim and throws
+  bombs back in. One to four people play: each phone paired through the phone
+  controller, each controller, and the car's screen (touch, or a keyboard) is a
+  player, who can join in mid-match by taking over a bot. Phones keep their controller color as their car color, and Easy, Normal or
+  Hard bots fill the empty seats. It can be everyone for themselves, the
+  players together against the bots, or two against two, in four arenas. All of
+  it is this site's own: no third-party code, art or sounds. `sound.js`
+  synthesizes every sound and tune with WebAudio in the browser (no audio
+  files). Settings (`frunk.bombarena.prefs`) and match counts
+  (`frunk.bombarena.stats`) are kept in localStorage. The arenas (`arena.js`),
+  the rules (`game.js`) and the bots (`bot.js`) are plain modules with no page
+  code, so `npm run test:bombarena` plays bot matches in node. It held 60 fps with
+  Chrome's CPU slowed 4.5 times. Full tier. Not
+  yet tried in the car.
 - `apps/pokeguess`: Daily Pokémon Guess. Squirdle by Fireblend (Apache
   License 2.0, github.com/Fireblend/squirdle), reworked for the car: guess
   a secret Pokémon in up to 8 tries from hints on its generation, types,

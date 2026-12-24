@@ -11,7 +11,7 @@
 // Names as the hub shows them (hub/catalog.json), plus groups that aren't one app
 export const NAMES = {
   adventure: 'Adventure Games', arcade: 'Arcade', ascii: 'ASCII Quests', audiobooks: 'Audiobooks', beach: 'Beach Conditions',
-  billiards: 'Billiards', blake: 'Blake Stone', blocks: 'Block Builder', brain: 'Brain Test', breakout: 'Brick Breaker', cards: 'Card Table',
+  billiards: 'Billiards', blake: 'Blake Stone', blocks: 'Block Builder', bombarena: 'Bomb Arena', brain: 'Brain Test', breakout: 'Brick Breaker', cards: 'Card Table',
   chess: 'Chess Puzzle', city: 'City Builder', cnc: 'Command & Conquer', cosmo: 'Cosmo\'s Cosmic Adventure', craft4k: 'Craft 4K',
   critter: 'Critical Mass', deathrally: 'Death Rally', doom: 'Freedoom', duke2: 'Duke Nukem II', duke3d: 'Duke Nukem 3D',
   elderscrolls: 'The Elder Scrolls', fheroes2: 'fheroes2', fireplace: 'Campfire', flock: 'Flock Camera Map', fractal: 'Fractal Explorer', heretic: 'Blasphemer',
@@ -59,6 +59,7 @@ const LOCAL = [
   [/^frunk\.solitaire\./, () => ['solitaire', 'save']],
   [/^frunk\.cards\./, () => ['cards', 'save']],
   [/^frunk\.pinball\./, () => ['pinball', 'save']],             // prefs, scores, stats
+  [/^frunk\.bombarena\./, () => ['bombarena', 'save']],         // prefs, stats
   [/^campfire\./, () => ['fireplace', 'save']],
   [/^sats\./, () => ['satellites', 'save']],
   [/^tesla\.terrarium/, () => ['terrarium', 'save']],

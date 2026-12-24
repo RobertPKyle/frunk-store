@@ -255,6 +255,41 @@ check('Freedoom (an SDL engine) plays with the phone', async () => {
   await car.click('#home');
   await until(() => car.isHidden('#runner'), 5000, 'closed');
 }),
+check('Bomb Arena: two phones join by a press, in their own colors, and drive', async () => {
+  const car = await newCar();
+  const code = await showCode(car);
+  const [p1, p2] = [await phone(code), await phone(code)];
+  for (const p of [p1, p2]) await until(async () => (await p.status()) === 'connected', 15000, 'connected');
+  await car.click('#padClose');
+  await car.evaluate(() => document.querySelector('#grid .card[data-app="bombarena"]').click());
+  const frame = await until(async () => car.frames().find(f => f !== car.mainFrame() && f.url().includes('/bombarena/')), 10000, 'the app');
+  await frame.locator('#play').waitFor();
+  const none = { buttons: 0, axes: [0, 0, 0, 0] };
+  const tap = async (p, b) => { await p.send({ buttons: 1 << b, axes: [0, 0, 0, 0] }); await sleep(150); await p.send(none); await sleep(250); };
+  const state = () => frame.evaluate(() => window.bombarena.state());
+  const slot = await p2.page.evaluate(() => window.pad.hello.slot), first = await p1.page.evaluate(() => window.pad.hello.slot);
+  await tap(p2, 1);
+  await tap(p1, 0);
+  await until(async () => { const s = (await state()).seats; return s[slot] === `phone${slot + 1}` && s[first] === `phone${first + 1}`; }, 4000, 'both seated by number');
+  await tap(p2, 0);   // Start is lit
+  await until(async () => (await state()).phase === 'play', 8000, 'the match');
+  const spot = i => frame.evaluate(i => { const c = window.bombarena.game.cars[i]; return [c.x, c.y].join(); }, i);
+  const was = await spot(slot);
+  for (const dir of [12, 13, 14, 15]) { await p2.send({ buttons: 1 << dir, axes: [0, 0, 0, 0] }); await sleep(200); if (await spot(slot) !== was) break; }
+  await p2.send(none);
+  if (await spot(slot) === was) throw new Error('the D-pad drives nothing');
+  await car.screenshot({ path: `${shots}bombarena.png` });
+  // the code over a match pauses it
+  await p1.page.evaluate(() => window.pad.link.invite());
+  await until(() => car.isVisible('#padSheet'), 3000, 'sheet');
+  await until(async () => (await state()).paused, 3000, 'pause under the sheet');
+  // and its own button opens the sheet
+  await car.click('#padClose');
+  await frame.locator('#phonesBtn2').click();
+  await until(() => car.isVisible('#padSheet'), 3000, "the sheet by the game's button");
+  await car.click('#padClose');
+  await car.context().close();
+}),
 check('the real phone page: scan link, connect, thumb on A', async () => {
   const car = await newCar();
   const code = await showCode(car);

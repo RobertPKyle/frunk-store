@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="/_shared/phonepad.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Bomb Arena</title>
+<style>
+  :root { --bg: #171b2b; --panel: #1f2438; --card: #2a3150; --line: rgba(160, 180, 255, .18); --text: #f2f5ff; --muted: #a5aecb; --go: #ffb547; --panelW: 128px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; overflow: hidden;
+               -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  body.padmenu button:focus { outline: 3px solid #fff; outline-offset: 2px; }
+  .btn { min-height: 44px; padding: 8px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); white-space: nowrap; }
+  .btn.primary { background: var(--go); border-color: transparent; color: #2b1a00; font-weight: 800; }
+  .btn.armed { background: #c4503a; border-color: transparent; color: #fff; }
+  [hidden] { display: none !important; }
+
+  /* ---------- the lobby ---------- */
+  #start { display: flex; flex-direction: column; height: 100%; }
+  /* left padding keeps clear of the hub's Apps button */
+  header { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 12px 8px 110px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; font-weight: 700; flex: 1; }
+  #play { min-width: 150px; font-size: 17px; }
+  .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 20px; touch-action: pan-y; }
+  #seats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .seat { display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 176px; padding: 10px 8px 8px; border-radius: 16px; background: var(--panel); border: 2px solid var(--line); text-align: center; }
+  .seat.human { border-color: var(--c); background: color-mix(in srgb, var(--c) 16%, var(--panel)); }
+  .seat.off canvas { opacity: .25; }
+  .seat b { font-size: 15px; color: var(--c); }
+  .seat span { font-size: 13px; color: var(--muted); min-height: 18px; }
+  .seat.human span { color: var(--text); }
+  .seat p { margin: 4px 6px; font-size: 13px; color: var(--muted); }
+  .seat .btn { width: 100%; min-height: 42px; padding: 4px 6px; font-size: 14px; }
+  .seat .here { background: transparent; min-height: 36px; font-size: 13px; color: var(--muted); }
+  #joinRow { display: flex; align-items: center; gap: 12px; margin: 10px 2px 12px; }
+  #joinRow p { margin: 0; flex: 1; font-size: 14px; color: var(--muted); }
+  .opts { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
+  .opts > span { font-size: 13px; color: var(--muted); }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg button { min-height: 42px; padding: 4px 13px; border-radius: 11px; background: var(--panel); border: 1px solid var(--line); font-size: 14px; }
+  .seg button[aria-pressed="true"] { background: var(--card); border-color: var(--go); box-shadow: inset 0 0 0 1px var(--go); font-weight: 700; }
+  .note { font-size: 13px; color: var(--muted); margin: 8px 2px 0; max-width: 62em; }
+  h2 { margin: 20px 2px 8px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  table.keys { border-collapse: collapse; font-size: 13px; color: var(--muted); margin: 4px 2px; }
+  table.keys th, table.keys td { text-align: left; padding: 3px 14px 3px 0; vertical-align: top; }
+  table.keys th { color: var(--text); font-weight: 600; }
+  #legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 16px; font-size: 13px; color: var(--muted); }
+  #legend div { display: flex; align-items: center; gap: 10px; }
+  #legend b { color: var(--text); }
+  #legend canvas { flex: none; }
+  ul.rules { margin: 4px 0; padding-left: 20px; font-size: 13px; color: var(--muted); max-width: 62em; }
+  ul.rules li { margin: 3px 0; }
+  .legal { margin-top: 18px; font-size: 12px; color: var(--muted); user-select: text; -webkit-user-select: text; max-width: 62em; }
+  .legal p { margin: 4px 0; }
+
+  /* ---------- the game ---------- */
+  #player { position: fixed; inset: 0; display: grid; grid-template-columns: var(--panelW) minmax(0, 1fr); background: #11141f; touch-action: none; }
+  /* the top is left to the hub's Apps button */
+  #panel { display: flex; flex-direction: column; gap: 6px; min-height: 0; padding: 62px 8px 8px; background: var(--bg); overflow: hidden; }
+  #clock { text-align: center; font-size: 26px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  #clock.late { color: #ff8a5c; }
+  #cards { flex: 1; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+  .card { flex: 0 1 92px; min-height: 0; padding: 5px 7px; border-radius: 12px; background: var(--panel); border-left: 5px solid var(--c); overflow: hidden; }
+  .card.out { opacity: .5; }
+  .card .who { display: flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 800; color: var(--c); white-space: nowrap; }
+  .card .who small { margin-left: auto; font-size: 11px; color: var(--muted); }
+  .card .pips { display: flex; gap: 4px; margin: 3px 0; min-height: 9px; }
+  .card .pips i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, .14); }
+  .card .pips i.on { background: var(--c); }
+  .card .has { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .card .has span { display: inline-flex; align-items: center; gap: 2px; }
+  .tool { min-height: 44px; padding: 4px 6px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+  #field { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #stick { position: absolute; width: 124px; height: 124px; margin: -62px 0 0 -62px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .42); background: rgba(12, 14, 26, .16); pointer-events: none; }
+  /* known by now: out of the way of what's under it */
+  #stick.known:not(.held), #bombBtn.known:not(.down) { opacity: .38; }
+  #stick i { position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px; border-radius: 50%; background: rgba(255, 255, 255, .5); }
+  #bombBtn { display: grid; place-items: center; position: absolute; right: 10px; bottom: 12px; width: 104px; height: 104px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .5); background: rgba(196, 60, 40, .42); font-size: 17px; font-weight: 800; color: #fff; pointer-events: none; }
+  #bombBtn.down { background: rgba(255, 120, 80, .75); }
+  #toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: rgba(12, 14, 26, .88); font-size: 14px; font-weight: 700; white-space: nowrap; pointer-events: none; }
+
+  /* ---------- overlays ---------- */
+  .overlay { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 64px 16px 16px; background: rgba(10, 12, 22, .74); }
+  .sheet { display: flex; flex-direction: column; gap: 12px; min-width: 320px; max-width: 560px; max-height: 100%; overflow-y: auto; padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+  .sheet h2 { margin: 0; font-size: 22px; color: var(--text); letter-spacing: 0; text-transform: none; }
+  .sheet .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  #round { position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; padding-left: var(--panelW); pointer-events: none; }
+  #round .sheet { align-items: center; text-align: center; background: rgba(23, 27, 43, .93); }
+  .marks { display: flex; gap: 14px; }
+  .marks div { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 13px; font-weight: 700; color: var(--c); }
+  .marks div.lost { opacity: .55; }
+  .marks em { font-style: normal; font-size: 22px; font-weight: 800; }
+  .marks small { font-weight: 500; color: var(--muted); }
+
+  @media (max-width: 640px) { #seats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (orientation: portrait) {
+    #player { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    #cards { flex-direction: row; }
+    .card { flex: 1 1 0; }
+  }
+</style>
+</head>
+<body>
+<section id="start">
+  <header>
+    <h1>Bomb Arena</h1>
+    <button class="btn" id="soundBtn" type="button"></button>
+    <button class="btn primary" id="play" type="button">Start</button>
+  </header>
+  <div class="scroll">
+    <div id="seats"></div>
+    <div id="joinRow">
+      <p id="joinText"></p>
+      <button class="btn" id="phonesBtn" type="button">Add phones</button>
+    </div>
+    <div class="opts">
+      <span>Sides</span><div class="seg" id="teams"></div>
+      <span>Arena</span><div class="seg" id="arenas"></div>
+      <span>Rounds to win</span><div class="seg" id="wins"></div>
+    </div>
+    <p class="note" id="optNote"></p>
+    <h2>How to play</h2>
+    <ul class="rules">
+      <li>Drop bombs to open crates and catch the other cars, and stay out of the fire yourself. A bomb goes off after two and a half seconds, and sets off any bomb it reaches.</li>
+      <li>The last car standing takes the round. After 90 seconds, blocks start to fall from the edges inwards.</li>
+      <li>Out of the round? Drive around the edge of the lot and throw bombs back in.</li>
+      <li>Anyone can join in the middle of a match: a press on a new phone or controller takes over a bot.</li>
+    </ul>
+    <h2>Controls</h2>
+    <table class="keys">
+      <tr><th></th><th>Phone or controller</th><th>Touch</th><th>Keyboard</th></tr>
+      <tr><td>Drive</td><td>D-pad or left stick</td><td>Drag on the left side</td><td>Arrows or W A S D</td></tr>
+      <tr><td>Drop a bomb</td><td>Any other button</td><td>Tap the right side</td><td>Space or Enter</td></tr>
+      <tr><td>Pause</td><td>Start</td><td>Pause</td><td>P or Esc</td></tr>
+    </table>
+    <h2>In the crates</h2>
+    <div id="legend"></div>
+    <div class="legal">
+      <p id="record"></p>
+      <p>Bomb Arena is an original game written for frunk.store: its rules, cars, arenas and bots. The sounds and music are made by the browser as you play; there are no recordings or outside code.</p>
+      <p>Play only while parked.</p>
+    </div>
+  </div>
+</section>
+
+<section id="player" hidden>
+  <div id="panel">
+    <div id="clock"></div>
+    <div id="cards"></div>
+    <button class="tool" id="pauseBtn" type="button">Pause</button>
+  </div>
+  <div id="field">
+    <canvas id="view" aria-label="The arena"></canvas>
+    <div id="stick" hidden><i></i></div>
+    <div id="bombBtn" hidden>Bomb</div>
+    <div id="toast" hidden></div>
+  </div>
+</section>
+
+<section id="round" class="over" hidden>
+  <div class="sheet"><h2 id="roundTitle"></h2><div class="marks" id="roundMarks"></div></div>
+</section>
+
+<section id="pause" class="overlay" hidden aria-labelledby="pauseTitle">
+  <div class="sheet">
+    <h2 id="pauseTitle">Paused</h2>
+    <div class="row">
+      <button class="btn primary" id="resumeBtn" type="button">Resume</button>
+      <button class="btn" id="phonesBtn2" type="button">Add phones</button>
+      <button class="btn" id="soundBtn2" type="button"></button>
+      <button class="btn" id="quitBtn" type="button">End match</button>
+    </div>
+  </div>
+</section>
+
+<section id="over" class="overlay" hidden aria-labelledby="overTitle">
+  <div class="sheet">
+    <h2 id="overTitle"></h2>
+    <div class="marks" id="overMarks"></div>
+    <div class="row">
+      <button class="btn primary" id="againBtn" type="button">Play again</button>
+      <button class="btn" id="doneBtn" type="button">Change setup</button>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="app.js"></script>
+<script src="/sw-register.js"></script>
+</body>
+</html>
