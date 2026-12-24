@@ -7,8 +7,10 @@
 // A room is opened the first time someone taps Phone controller, and kept
 // (with its code) while the hub is used, so phones can come back after the
 // car's page reloads. The car looks for phones' offers on /api/pad only while
-// the sheet is open, for a minute after, and while a phone it knows has
-// dropped; once every phone is connected, nothing goes through the server.
+// the sheet is open, for a minute after, and for an hour while a phone it knows
+// is away (locked, or in another app); once every phone is connected, nothing
+// goes through the server. With the code put away only phones that were
+// connected before are let in, so nobody gets in by guessing a code.
 //
 // The car also saves a short summary of each phone's session on /api/pad
 // (browser, how the two sides reached each other, round trip times), so a
@@ -17,9 +19,13 @@
 import { COLORS, api, decode, gathered, iceConfig } from './padwire.js';
 
 const SLOTS = 4;
-const POLL_OPEN = 1500;        // ms between looks for phones while the sheet is open
-const POLL_AWAY = 2500;        // the same for a minute after, and while a phone is away
+const HOLD = 8000;             // ms one look for phones waits at the server for one to come
+const LOOK_GAP = 1500;         // ms between looks when the server doesn't wait, or fails
 const AFTER_SHEET = 60e3;      // ms it keeps looking after the sheet closes
+const SOON = 10 * 60e3;        // ms it keeps a close eye out for a phone that went away
+const LATER = 60 * 60e3;       // ms it looks for that phone at all
+const LATER_GAP = 5000;        // ms between those later looks
+const OFFER_LIFE = 25e3;       // ms a phone waits for the answer to its offer (ANSWER_WAIT in pad/link.js, less a little)
 const GRACE = 60e3;            // ms a dropped phone keeps its pad (zeroed) before the pad goes
 const STALE = 1000;            // ms without a message before a phone's controls count as let go
 const QUIET = 3000;            // ms without a message before the car also looks for that phone offering again
@@ -37,11 +43,14 @@ const now = () => performance.now();
 
 let opts = null;               // from initPad
 let room = null;               // { room, token, from, at }
-let ice = null;
-let pollTimer = 0, keepTimer = 0, polling = false, pollUntil = 0, sheetOpen = false;
+let relay = false;             // whether the servers for connecting include a relay
+let pollTimer = 0, keepTimer = 0, polling = false, pollUntil = 0, sheetOpen = false, openedAt = 0;
+let awaySince = 0;             // when a phone last went away, or this page came back into view
 let appInfo = { name: null, layout: 'stick', id: null };
 const peers = new Map();       // phone id -> peer
-const slotOf = new Map();      // phone id -> the slot it had, so it gets it back
+const slotOf = new Map();      // phone id -> its slot, for phones that connected and may come back
+const removed = new Set();     // phone ids taken off the list here
+const waiting = new Map();     // phone id -> { m, at }: offers from phones not let in while the code is put away
 let shim = null;               // the hub's own copy of phonepad.js, once loaded
 let reportedNoRtc = false;
 let toastTimer = 0;
@@ -57,7 +66,7 @@ function saveRoom() {
 function storedRoom() {
   try {
     const r = JSON.parse(localStorage.getItem(ROOM_KEY));
-    if (r && /^\d{6}$/.test(r.room) && r.token && Date.now() - r.at < 25 * 60e3) return r;
+    if (r && /^\d{6}$/.test(r.room) && r.token && Date.now() - r.at < 110 * 60e3) return r;   // the server keeps it 2 hours
   } catch {}
   return null;
 }
@@ -68,6 +77,8 @@ function takeRoom({ slots, ...kept }) {
 
 // The room this car has, or a new one
 async function ensureRoom() {
+  // the server takes 500 messages for one code: well before that, a new one
+  if (room?.from > 400 && ![...peers.values()].some(p => p.open)) forgetRoom();
   if (room) return room;
   const kept = storedRoom();
   if (kept) {
@@ -81,6 +92,8 @@ async function ensureRoom() {
 
 function forgetRoom() {
   room = null;
+  slotOf.clear();   // a phone's id goes with the code
+  waiting.clear();
   saveRoom();
   clearTimeout(pollTimer);
   clearTimeout(keepTimer);
@@ -91,15 +104,32 @@ function forgetRoom() {
 // A phone that has gone quiet (locked, or off the network) counts too. The
 // connection itself takes up to half a minute to be called dead, and the phone
 // may be back and offering again well before that.
-const quiet = p => p.open && now() - p.last > QUIET && now() - p.last < GRACE;
-const anyAway = () => [...peers.values()].some(p => quiet(p) || (!p.open && now() - p.lostAt < GRACE));
+const here = p => !!p?.open && now() - p.last <= QUIET;
+const anyAway = () => [...slotOf.keys()].some(id => !here(peers.get(id)));
+const inviting = () => sheetOpen || Date.now() < pollUntil;
 
-function schedule() {
+// How to look for phones now: how long the server may hold a look open, how
+// often it checks meanwhile, and how long to leave between looks. Null: not at all.
+function looking() {
+  // someone is holding a phone up to the code, or the sheet was left open
+  if (inviting()) return { wait: HOLD, every: sheetOpen && Date.now() - openedAt > 5 * 60e3 ? 2000 : 400, gap: 0 };
+  if (document.hidden || !anyAway()) return null;
+  const away = Date.now() - awaySince;
+  return away < SOON ? { wait: HOLD, every: 1000, gap: 0 } : away < LATER ? { wait: 0, every: 0, gap: LATER_GAP } : null;
+}
+
+function schedule(least = 0) {
   clearTimeout(pollTimer);
   if (!room) return;
-  const wait = sheetOpen ? POLL_OPEN : (Date.now() < pollUntil || anyAway()) ? POLL_AWAY : 0;
-  if (wait) pollTimer = setTimeout(poll, wait);
+  const how = looking();
+  if (how) pollTimer = setTimeout(poll, Math.max(how.gap, least));
   keepRoom();
+}
+
+function wentAway() {
+  awaySince = Date.now();
+  iceConfig();   // fresh, for when it comes back
+  schedule();
 }
 
 // While phones are connected and nothing is polling, the room is kept alive
@@ -118,13 +148,18 @@ async function poll() {
   clearTimeout(pollTimer);
   if (!room || polling) return;
   polling = true;
-  const r = room;
+  const r = room, asked = now(), { wait = 0, every = 0 } = looking() || {};
+  let found = false;
   try {
-    const got = await api('recv', { room: r.room, as: 'car', token: r.token, from: r.from || 0 });
-    if (room !== r) return;
+    const got = await api('recv', { room: r.room, as: 'car', token: r.token, from: r.from || 0, wait, every }, undefined, wait + 7000);
+    if (room !== r) { found = true; return; }   // a new code meanwhile: on to its phones
     r.from = got.next;
     saveRoom();
-    for (const m of got.msgs) if (m?.type === 'offer') answer(m).catch(e => console.warn('pad: answer failed', e));
+    // a phone that tried a few times waits only for the answer to its last offer
+    const offers = new Map();
+    for (const m of got.msgs) if (m?.type === 'offer') offers.set(m.id, m);
+    for (const m of offers.values()) take(m);
+    found = got.msgs.length > 0;
   } catch (e) {
     if (e.status === 404 && room === r) {
       // the room expired: a sheet that's open shows a new code
@@ -134,8 +169,20 @@ async function poll() {
     }
   } finally {
     polling = false;
+    schedule(found ? 0 : Math.max(0, LOOK_GAP - (now() - asked)));
   }
-  schedule();
+}
+
+function take(m) {
+  if (removed.has(m.id)) {
+    // It was away when it was taken off the list, and comes back by itself:
+    // it's told now. When its user scans the code again, that counts as new.
+    if (m.back) { api('send', { room: room.room, to: m.id, token: room.token }, { type: 'kick' }).catch(() => {}); return; }
+    removed.delete(m.id);
+  }
+  if (!inviting() && !slotOf.has(m.id)) { waiting.set(m.id, { m, at: Date.now() }); return; }
+  waiting.delete(m.id);
+  answer(m).catch(e => console.warn('pad: answer failed', e));
 }
 
 // ---------- phones ----------
@@ -150,24 +197,25 @@ function freeSlot(id) {
 
 async function answer(m) {
   if (typeof m.id !== 'string' || !/^[\w-]{16,40}$/.test(m.id) || typeof m.sdp !== 'string') return;
+  const offerAt = now();
+  const ice = await iceConfig();
+  if (!room) return;
+  relay = !!ice.relay;
   const old = peers.get(m.id);
   if (old) closePeer(old, false);
   const slot = freeSlot(m.id);
   if (slot < 0) { await api('send', { room: room.room, to: m.id, token: room.token }, { type: 'full' }).catch(() => {}); return; }
-  ice ??= await iceConfig();
 
   const p = {
     id: m.id, slot, name: String(m.name || '').slice(0, 40) || 'Phone', ua: String(m.ua || '').slice(0, 200),
     pc: new RTCPeerConnection({ iceServers: ice.iceServers }), ctl: null, open: false,
     // a phone coming back keeps its pad (let go) while it reconnects
     state: old ? { b: 0, a: [0, 0, 0, 0], lt: 0, rt: 0 } : null, seq: null, last: 0,
-    lostAt: old ? (old.open ? now() : old.lostAt) : now(), offerAt: now(), connectedAt: 0,
+    lostAt: old ? (old.open ? now() : old.lostAt) : now(), offerAt, answeredAt: 0, connectedAt: 0, times: null, path: null,
     rtts: [], got: 0, missed: 0, pings: new Map(), pingN: 0, report: `${room.room}-${m.id.slice(0, 8)}-${Date.now().toString(36)}`,
     apps: new Set(appInfo.id ? [appInfo.id] : []), lastRumble: 0, timers: [], hold: 0, wasQuiet: false,
   };
   peers.set(m.id, p);
-  slotOf.set(m.id, slot);
-  saveRoom();
   ensureShim();
 
   p.pc.ondatachannel = ({ channel }) => {
@@ -188,9 +236,11 @@ async function answer(m) {
   };
 
   await p.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+  const found = gathered(p.pc, relay);
   await p.pc.setLocalDescription(await p.pc.createAnswer());
-  await gathered(p.pc);
+  await found;
   if (peers.get(m.id) !== p || !room) return;
+  p.answeredAt = now();
   await api('send', { room: room.room, to: m.id, token: room.token }, { type: 'answer', n: m.n, sdp: p.pc.localDescription.sdp });
   // one that never connects is reported and dropped
   p.timers.push(setTimeout(() => { if (!p.open && peers.get(p.id) === p) { report(p, 'failed'); closePeer(p, true); } }, 30000));
@@ -203,6 +253,8 @@ function onOpen(p) {
   p.connectedAt ||= now();
   p.state = { b: 0, a: [0, 0, 0, 0], lt: 0, rt: 0 };
   p.last = now();
+  slotOf.set(p.id, p.slot);
+  saveRoom();
   hello(p);
   push();
   render();
@@ -243,7 +295,10 @@ function onCtl(p, text) {
     if (p.rtts.length > 600) p.rtts.splice(0, 300);
     send(p, { t: 'rtt', ms: Math.round(rtt) });
     if (sheetOpen) render();
+  } else if (m.t === 'ping') {
+    send(p, { t: 'pong', id: m.id });   // the phone is back in view, and asks if this still works
   } else if (m.t === 'hello') {
+    if (m.times && typeof m.times === 'object') p.times = Object.fromEntries(Object.entries(m.times).slice(0, 10).map(([k, v]) => [String(k).slice(0, 10), Math.round(+v) || 0]));
     p.name = String(m.name || p.name).slice(0, 40);
     p.ua = String(m.ua || p.ua).slice(0, 200);
     render();
@@ -253,6 +308,8 @@ function onCtl(p, text) {
     openSheet();   // "Add a player" on a phone: the code, over the game if one is open
   } else if (m.t === 'bye') {
     report(p, 'left');
+    slotOf.delete(p.id);   // on purpose, so nobody waits for it
+    saveRoom();
     closePeer(p, true);
   }
 }
@@ -304,7 +361,7 @@ function onLost(p, failed = false) {
   p.timers.push(setTimeout(() => {
     if (peers.get(p.id) === p && !p.open) { closePeer(p, true); padToast(t('padLeft', { n: p.slot + 1 }), p.slot); }
   }, GRACE));
-  schedule();
+  wentAway();
 }
 
 function closePeer(p, drop) {
@@ -320,6 +377,7 @@ function kick(p) {
   send(p, { t: 'kick' });
   if (room) api('send', { room: room.room, to: p.id, token: room.token }, { type: 'kick' }).catch(() => {});
   slotOf.delete(p.id);
+  removed.add(p.id);
   saveRoom();
   report(p, 'removed');
   setTimeout(() => closePeer(p, true), 100);
@@ -363,7 +421,7 @@ setInterval(() => {
   for (const p of peers.values()) {
     if (!p.open || now() - p.last <= STALE) continue;
     release(p);
-    if (quiet(p) && !p.wasQuiet) { p.wasQuiet = true; schedule(); }
+    if (!here(p) && !p.wasQuiet) { p.wasQuiet = true; wentAway(); }
   }
 }, 250);
 
@@ -386,8 +444,10 @@ const pct = (list, q) => {
 async function report(p, outcome) {
   if (!room) return;
   const r = {
-    outcome, car: navigator.userAgent.slice(0, 200), phone: p.ua, name: p.name, relayOffered: !!ice?.relay,
+    outcome, car: navigator.userAgent.slice(0, 200), phone: p.ua, name: p.name, relayOffered: relay,
     connectMs: p.connectedAt ? Math.round(p.connectedAt - p.offerAt) : null,
+    answerMs: p.answeredAt ? Math.round(p.answeredAt - p.offerAt) : null,
+    phoneMs: p.times,   // the phone's own steps, and "total": what its user waited
     seconds: p.connectedAt ? Math.round((now() - p.connectedAt) / 1000) : 0,
     rtt: { median: pct(p.rtts, 0.5), p95: pct(p.rtts, 0.95), n: p.rtts.length },
     packets: p.got, missedPct: p.got ? Math.round(1000 * p.missed / (p.got + p.missed)) / 10 : null,
@@ -400,9 +460,10 @@ async function report(p, outcome) {
     if (!pair) stats.forEach(s => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
     if (pair) {
       const l = stats.get(pair.localCandidateId), rm = stats.get(pair.remoteCandidateId);
-      r.path = { local: l?.candidateType, remote: rm?.candidateType, protocol: l?.protocol, relayProtocol: l?.relayProtocol };
+      p.path = { local: l?.candidateType, remote: rm?.candidateType, protocol: l?.protocol, relayProtocol: l?.relayProtocol };
     }
   } catch {}
+  if (p.path) r.path = p.path;   // the last one known, as a connection that's gone has none
   api('report', { id: p.report }, r).catch(() => {});
 }
 
@@ -454,6 +515,9 @@ async function showCode() {
     new QRCode(a, { text: link, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
     status.textContent = '';
     render();
+    // phones that tried while the code was put away
+    for (const { m, at } of [...waiting.values()]) if (Date.now() - at < OFFER_LIFE) take(m);
+    waiting.clear();
     poll();
   } catch {
     status.textContent = t('padError');
@@ -489,6 +553,8 @@ function render() {
 function openSheet() {
   if (sheetOpen) return;
   sheetOpen = true;
+  openedAt = Date.now();
+  iceConfig();   // ready before the first phone asks
   hideOffer();
   $('padSheet').hidden = false;
   $('padClose').focus();
@@ -566,9 +632,14 @@ export function initPad(o) {
   const last = storedRoom();
   if (last && 'RTCPeerConnection' in window) {
     takeRoom(last);
-    pollUntil = Date.now() + AFTER_SHEET;
-    poll();
+    if (slotOf.size) wentAway();
   }
+  // back from another app, or the car woke: phones may be too
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !anyAway()) return;
+    awaySince = Date.now();
+    schedule();
+  });
 }
 
 // The open app changed (null: back on the hub). Phones are told, so they can

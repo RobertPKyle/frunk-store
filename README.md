@@ -155,7 +155,8 @@ unlike the Tesla app's own controller (Ryzen cars and Tesla Arcade only).
   D-pad layout; the car suggests one per app) and `link.js` holds the
   connection. With the phone's rotation locked, the controller can be drawn on
   its side. Scanning the code again on the same phone moves the controller to
-  the new tab, as the same player.
+  the new tab, as the same player. A phone that was locked or in another app
+  checks its connection the moment it's back, and makes a new one if it's dead.
 - `hub/padlink.js` is the car's side, in the hub page, so the connection
   stays up while apps open and close in its frame. It turns each phone into
   a gamepad for the hub's own controller navigation and posts the phones'
@@ -170,15 +171,21 @@ unlike the Tesla app's own controller (Ryzen cars and Tesla Arcade only).
 - `apps/api/pad.js` only passes each phone's WebRTC offer and the car's
   answer along, through Redis lists; the buttons then go straight from phone
   to car over a data channel (18 bytes per change, no resends, out of order
-  dropped). The car looks for new phones only while the sheet is open, a
-  minute after, and while a phone it knows has dropped.
+  dropped). The car looks for new phones only while the sheet is open and a
+  minute after. For an hour after a phone it knows went away it looks for that
+  one, and lets no other in. The server holds each look open until a message
+  comes (`wait`), so neither side waits for the other's next look.
+- Each side sends its addresses once it has the ones that matter (its public
+  one and the relay's), not when all of gathering is done, and only two of
+  Cloudflare's relay addresses are used: more make connecting slower.
 - A car and a phone both on mobile data usually can't reach each other
   directly, so production needs a TURN relay: set `CF_TURN_KEY_ID` and
   `CF_TURN_KEY_API_TOKEN` (Cloudflare Realtime TURN; 1,000 GB a month free)
   or `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` on the frunk-apps
   project. Without one, only some networks connect.
 - The car saves a summary of each phone's session (car and phone browsers,
-  how they connected, round trip times, lost messages, apps used).
+  how they connected, how long each step took, round trip times, lost
+  messages, apps used).
   `npm run pad:reports` lists the latest from production, to read a car test.
 - `npm run test:pad` checks the whole round trip in Chrome with a car page
   and phone pages, Freedoom included.

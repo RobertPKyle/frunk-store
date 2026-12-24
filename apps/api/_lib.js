@@ -66,8 +66,9 @@ function memory(commands) {
         mem.set(key, { v: JSON.stringify(h), exp: 0 });
         return cmd === 'HSET' ? (had ? 0 : 1) : (had ? 1 : 0);
       }
-      case 'RPUSH': case 'LRANGE': case 'LTRIM': {
+      case 'RPUSH': case 'LRANGE': case 'LTRIM': case 'LLEN': {
         const l = e ? JSON.parse(e.v) : [];
+        if (cmd === 'LLEN') return l.length;
         const from = +args[0] < 0 ? Math.max(0, l.length + +args[0]) : +args[0];
         const to = +args[1] === -1 ? undefined : (+args[1] < 0 ? l.length + +args[1] + 1 : +args[1] + 1);
         if (cmd === 'LRANGE') return l.slice(from, to);

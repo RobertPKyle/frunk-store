@@ -261,8 +261,9 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 
 .reconnect {
   position: absolute; z-index: 4; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  display: flex; align-items: center; gap: 12px; padding: 14px 22px; border-radius: 999px; pointer-events: none;
-  background: rgba(11, 13, 16, .94); border: 1px solid var(--line); font: 600 15px/1 var(--head); white-space: nowrap;
+  display: flex; align-items: center; gap: 12px; padding: 14px 22px; border-radius: 26px; pointer-events: none;
+  width: max-content; max-width: 84%; box-sizing: border-box;
+  background: rgba(11, 13, 16, .94); border: 1px solid var(--line); font: 600 15px/1.35 var(--head);
 }
 .reconnect .spin { color: var(--accent); }
 

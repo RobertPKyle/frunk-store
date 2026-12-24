@@ -14,6 +14,10 @@
 <title>Phone controller · frunk.store</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/pad/pad.css">
+<!-- fetched at once, not one after another: connecting needs them all -->
+<link rel="preconnect" href="https://frunk-apps.vercel.app" crossorigin>
+<link rel="modulepreload" href="/pad/link.js">
+<link rel="modulepreload" href="/padwire.js">
 <script type="module" src="/pad/pad.js"></script>
 </head>
 <body class="mode-join">
@@ -115,7 +119,7 @@
     </div>
   </div>
 
-  <div id="reconnect" class="reconnect" hidden><span class="spin" aria-hidden="true"></span><span data-t="reconnecting">Reconnecting…</span></div>
+  <div id="reconnect" class="reconnect" hidden><span class="spin" aria-hidden="true"></span><span id="reconnect-text" data-t="reconnecting">Reconnecting…</span></div>
 </section>
 
 <!-- Shown over the controller while the phone is upright -->

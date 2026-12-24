@@ -51,13 +51,14 @@ async function check(name, fn) {
   }
 }
 
-async function newCar() {
+async function newCar(clock) {
   const ctx = await browser.newContext({ viewport: { width: 773, height: 601 }, deviceScaleFactor: 1, hasTouch: true });
   // a Full member on the car, so Freedoom opens
   await ctx.addInitScript(() => {
     try { if (/5274/.test(location.host)) localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {}
   });
   const page = await ctx.newPage();
+  if (clock) await page.clock.install();
   page.on('pageerror', e => console.log('car page error:', e.message));
   await page.goto(HUB);
   return page;
@@ -73,10 +74,15 @@ async function showCode(car) {
 // A phone page on the hub's origin running pad/link.js, its callbacks noted in window.pad
 async function phone(code) {
   const ctx = await browser.newContext({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => {
+    window.peers = [];
+    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(...a) { super(...a); window.peers.push(this); } };
+  });
   const p = await ctx.newPage();
   p.on('pageerror', e => console.log('phone page error:', e.message));
   await p.goto(`${HUB}/terms/`);
-  await p.evaluate(async code => {
+  const from = Date.now();
+  const join = code => p.evaluate(async code => {
     const { connectPad } = await import('/pad/link.js');
     const pad = window.pad = { statuses: [], hello: null, rtt: null };
     pad.link = connectPad(code, {
@@ -85,8 +91,21 @@ async function phone(code) {
       onRtt: ms => { pad.rtt = ms; },
     });
   }, code);
-  return { ctx, page: p, status: () => p.evaluate(() => window.pad.statuses.at(-1)), send: s => p.evaluate(s => window.pad.link.send(s), s) };
+  await join(code);
+  return { ctx, page: p, from, join, status: () => p.evaluate(() => window.pad.statuses.at(-1)), send: s => p.evaluate(s => window.pad.link.send(s), s) };
 }
+
+// A phone put away: its page out of view, and its connection gone with it (as
+// a locked iPhone's is). It tries nothing until it's back in view.
+const view = (p, visible) => p.page.evaluate(visible => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') });
+  document.dispatchEvent(new Event('visibilitychange'));
+}, visible);
+async function putAway(p) {
+  await view(p, false);
+  await p.page.evaluate(() => window.peers.forEach(pc => pc.close()));
+}
+const timesBack = p => p.page.evaluate(() => window.pad.statuses.filter(s => s === 'reconnecting').length);
 
 // The phone pads a page (or frame) sees, as plain data
 const padsIn = target => target.evaluate(() => [...navigator.getGamepads()].filter(Boolean)
@@ -97,6 +116,50 @@ let code, p1, p2;
 // Checks with pages of their own, run beside the ones below, which follow one
 // car and its phones from step to step
 const apart = [
+check('a phone put away comes back minutes later, with the code long gone; a stranger does not get in', async () => {
+  const car = await newCar(true);
+  const code = await showCode(car);
+  const p = await phone(code);
+  await until(async () => (await p.status()) === 'connected', 15000, 'connected');
+  await car.click('#padClose');
+  for (const minutes of [5, 30]) {
+    await putAway(p);
+    await sleep(500);
+    for (let i = 0; i < minutes; i += 5) { await car.clock.fastForward(5 * 60e3); await sleep(300); }
+    if (await p.status() === 'connected') throw new Error('the phone was never away');
+    const from = Date.now();
+    await view(p, true);
+    await until(async () => (await p.status()) === 'connected', 12000, `the phone back after ${minutes} minutes`);
+    console.log(`     back after ${minutes} minutes away: ${Date.now() - from} ms`);
+    if ((await p.page.evaluate(() => window.pad.hello.slot)) !== 0) throw new Error('not player 1 any more');
+  }
+  await putAway(p);
+  await car.clock.fastForward(2 * 60e3);
+  const stranger = await phone(code);
+  await sleep(4000);
+  if (await stranger.status() !== 'joining') throw new Error(`a phone the car never saw: ${await stranger.status()}`);
+  await car.click('#padBtn');
+  await until(async () => (await stranger.status()) === 'connected', 8000, 'let in once the code shows');
+  await Promise.all([p.ctx.close(), stranger.ctx.close(), car.context().close()]);
+}),
+check('a phone back in view keeps a working connection, and replaces a dead one', async () => {
+  const car = await newCar();
+  const p = await phone(await showCode(car));
+  await until(async () => (await p.status()) === 'connected', 15000, 'connected');
+  await view(p, false);
+  await sleep(300);
+  await view(p, true);
+  await sleep(3000);
+  if (await timesBack(p)) throw new Error('it dropped a connection that worked');
+  // dead, with nobody having said so: what the phone sends goes nowhere
+  await view(p, false);
+  await p.page.evaluate(() => { const real = RTCDataChannel.prototype.send; const old = window.peers.length; RTCDataChannel.prototype.send = function (d) { if (window.peers.length > old) real.call(this, d); }; });
+  await view(p, true);
+  const from = Date.now();
+  await until(async () => await timesBack(p) && (await p.status()) === 'connected', 10000, 'a new connection');
+  console.log(`     a dead connection replaced in ${Date.now() - from} ms`);
+  await Promise.all([p.ctx.close(), car.context().close()]);
+}),
 check('a phone with its rotation locked: the controller on its side', async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const p = await ctx.newPage();
@@ -239,6 +302,7 @@ await check('car shows a code and QR on Phone controller', async () => {
 await check('phone joins as player 1', async () => {
   p1 = await phone(code);
   await until(async () => (await p1.status()) === 'connected', 15000, 'connected');
+  console.log(`     connected in ${Date.now() - p1.from} ms (local)`);
   const hello = await p1.page.evaluate(() => window.pad.hello);
   if (hello?.slot !== 0 || hello.layout !== 'stick') throw new Error(JSON.stringify(hello));
   await until(() => car.evaluate(() => document.querySelectorAll('#padList li').length === 1), 5000, 'listed on car');
@@ -355,6 +419,16 @@ await check('a second phone is player 2, and removing it tells the phone', async
   await car.click('#padList li:nth-child(2) .pad-remove');
   await until(async () => (await p2.status()) === 'closed:kicked', 5000, 'kicked');
   await until(async () => (await padsIn(car)).length === 1, 5000, 'one pad again');
+  // removed by mistake: the same phone scans the same code, and is in again
+  await p2.join(code);
+  await until(async () => (await p2.status()) === 'connected', 15000, 'the removed phone back');
+  // removed while it was put away, it's told so when it comes back by itself
+  await putAway(p2);
+  await until(() => car.evaluate(() => /Reconnecting/.test(document.querySelector('#padList li:nth-child(2)')?.textContent)), 5000, 'shown as away');
+  await car.click('#padList li:nth-child(2) .pad-remove');
+  await sleep(500);
+  await view(p2, true);
+  await until(async () => (await p2.status()) === 'closed:kicked', 8000, 'told it was removed');
   await car.click('#padClose');
 });
 

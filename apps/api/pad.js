@@ -7,10 +7,13 @@
 //
 //   POST ?op=open                               car: new room -> { room, token, ttl }
 //   POST ?op=resume&room=…&token=…              car: keep a room it had -> { ttl }, 404 once gone
-//   POST ?op=send&room=…&to=car         (JSON)  phone: one message to the car -> { n }
+//   POST ?op=send&room=…&to=car         (JSON)  phone: one message to the car -> { n, next }, next being where
+//                                               its own list ends, so it reads only what comes after
 //   POST ?op=send&room=…&to=ID&token=…  (JSON)  car: one message to phone ID -> { n }
 //   GET  ?op=recv&room=…&as=car&token=…&from=N  car: messages from N on -> { msgs, next }
 //   GET  ?op=recv&room=…&as=ID&from=N           phone ID: the same
+//        &wait=MS&every=MS                      either: with nothing there yet, hold the call open up to
+//                                               MS and look again every MS, so a message arrives at once
 //   GET  ?op=ice                                STUN and TURN servers for both sides
 //   POST ?op=report&id=…                (JSON)  car: save or update a summary of one phone's session
 //
@@ -23,7 +26,10 @@
 import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { fail, hash, json, limited, redis } from './_lib.js';
 
-const TTL = 30 * 60;               // seconds a room lives after the car last used it
+export const maxDuration = 30;
+
+const TTL = 2 * 3600;              // seconds a room lives after the car last used it
+const MAX_WAIT = 10e3;             // ms a read may be held open
 const MAX_MSG = 16 * 1024;         // one offer or answer, with room to spare
 const MAX_MSGS = 500;              // per list: phones that drop and come back add more
 const REPORT_TTL = 60 * 24 * 3600; // session summaries are kept 60 days
@@ -38,12 +44,19 @@ const ORIGIN = /^(https:\/\/(www\.)?frunk\.store|https:\/\/frunk-store[\w-]*\.ve
 const roomKey = room => `pad:room:${room}`;
 const listKey = (room, who) => `pad:msg:${room}:${who}`;
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// whether a token is the one its room was opened with (the room keeps its hash)
+function fits(stored, token) {
+  if (!stored || !token) return false;
+  const a = Buffer.from(stored), b = Buffer.from(hash(token));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 async function carAllowed(room, token) {
   if (!ROOM.test(room) || !token) return false;
   const [stored] = await redis(['GET', roomKey(room)]);
-  if (!stored) return false;
-  const a = Buffer.from(stored), b = Buffer.from(hash(token));
-  return a.length === b.length && timingSafeEqual(a, b);
+  return fits(stored, token);
 }
 
 async function open(request) {
@@ -81,24 +94,38 @@ async function send(request, room, to, token) {
   try { msg = JSON.parse(body); } catch { return fail(400, 'Not JSON.'); }
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return fail(400, 'Not a message.');
   const key = listKey(room, toCar ? 'car' : `p:${to}`);
-  const [n] = await redis(['RPUSH', key, body], ['EXPIRE', key, TTL]);
+  // The phone's own list may still hold answers to its earlier tries, or word
+  // that it was removed; it reads on from where the list ends now.
+  const mine = toCar && PHONE.test(msg.id) ? [['LLEN', listKey(room, `p:${msg.id}`)]] : [];
+  const [n, , next] = await redis(['RPUSH', key, body], ['EXPIRE', key, TTL], ...mine);
   if (n > MAX_MSGS) return fail(429, 'Too many messages for this code. Show a new code on the car.');
-  return json({ n });
+  return json({ n, next });
 }
 
-async function recv(room, as, token, from) {
+async function recv(room, as, token, from, wait, every) {
   if (!ROOM.test(room)) return fail(400, 'Bad code.');
   const asCar = as === 'car';
-  if (asCar) {
-    if (!(await carAllowed(room, token))) return fail(404, 'That code has expired.');
-  } else if (!PHONE.test(as)) {
-    return fail(400, 'Bad phone.');
-  }
+  if (!asCar && !PHONE.test(as)) return fail(400, 'Bad phone.');
   const start = Math.max(0, Math.min(Math.floor(+from) || 0, MAX_MSGS));
   const key = listKey(room, asCar ? 'car' : `p:${as}`);
-  // only the car's reads keep a room open: a phone left polling after the car
-  // has gone shouldn't keep it alive
-  const [list] = await redis(['LRANGE', key, start, -1], ...(asCar ? [['EXPIRE', roomKey(room), TTL]] : []));
+  const look = ['LRANGE', key, start, -1];
+  const step = Math.max(250, Math.min(+every || 400, 2000));
+  const end = Date.now() + Math.max(0, Math.min(+wait || 0, MAX_WAIT));
+  let list;
+  if (asCar) {
+    let stored;
+    [stored, list] = await redis(['GET', roomKey(room)], look);
+    if (!fits(stored, token)) return fail(404, 'That code has expired.');
+    // only the car's reads keep a room open: a phone left polling after the car
+    // has gone shouldn't keep it alive
+    await redis(['EXPIRE', roomKey(room), TTL]);
+  } else {
+    [list] = await redis(look);
+  }
+  while (!list?.length && Date.now() + step <= end) {
+    await sleep(step);
+    [list] = await redis(look);
+  }
   return json({ msgs: (list ?? []).map(s => JSON.parse(s)), next: start + (list ?? []).length });
 }
 
@@ -110,9 +137,12 @@ async function recv(room, as, token, from) {
 //   CF_TURN_KEY_ID + CF_TURN_KEY_API_TOKEN, for Cloudflare Realtime TURN, which
 //     mints short-lived credentials here so the key never reaches a page
 
-const STUN = { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] };
-// Browsers time out on port 53, so Cloudflare's port 53 URLs are left out
-const usable = urls => [].concat(urls).filter(u => typeof u === 'string' && !/:53(\?|$)/.test(u));
+const STUN = { urls: ['stun:stun.cloudflare.com:3478'] };
+const usable = urls => [].concat(urls).filter(u => typeof u === 'string' && u);
+// Cloudflare lists six or more addresses for the same relay. Each one adds candidates
+// that both sides then try in pairs, which slows connecting down, so only two
+// are used: the fast one, and the one that gets through where only web traffic does.
+const RELAYS = /^turn:[^?]+:3478\?transport=udp$|^turns:[^?]+:443\?transport=tcp$/;
 
 async function cloudflare(id, token) {
   try {
@@ -127,9 +157,10 @@ async function cloudflare(id, token) {
       console.error('pad ice: cloudflare HTTP', res.status, `(key ID: ${id.length} chars, ${/^[0-9a-f]+$/i.test(id) ? 'hex' : 'not hex'}${id.startsWith('k1') ? ', looks like the secret' : ''})`);
       return [];
     }
-    return [].concat((await res.json()).iceServers ?? [])
-      .map(s => ({ ...s, urls: usable(s.urls) }))
+    const relays = [].concat((await res.json()).iceServers ?? [])
+      .map(s => ({ ...s, urls: usable(s.urls).filter(u => /^turns?:/.test(u)) }))
       .filter(s => s.urls.length);
+    return relays.map(s => { const few = s.urls.filter(u => RELAYS.test(u)); return few.length ? { ...s, urls: few } : s; });
   } catch (e) {
     console.error('pad ice:', e.message);
     return [];
@@ -177,7 +208,7 @@ async function route(request) {
     if (request.method === 'POST' && op === 'open') return await open(request);
     if (request.method === 'POST' && op === 'resume') return await resume(room, token);
     if (request.method === 'POST' && op === 'send') return await send(request, room, q.get('to') || '', token);
-    if (request.method === 'GET' && op === 'recv') return await recv(room, q.get('as') || '', token, q.get('from'));
+    if (request.method === 'GET' && op === 'recv') return await recv(room, q.get('as') || '', token, q.get('from'), q.get('wait'), q.get('every'));
     if (request.method === 'GET' && op === 'ice') return await ice(request);
     if (request.method === 'POST' && op === 'report') return await report(request, q.get('id') || '');
     return fail(400, 'Unknown request.');

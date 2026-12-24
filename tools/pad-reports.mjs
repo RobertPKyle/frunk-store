@@ -45,6 +45,8 @@ for (const r of reports) {
     r.saved?.slice(0, 16).replace('T', ' '), r.outcome.padEnd(9),
     `car ${car(r.car || '')}`, `phone ${r.name || '-'}`,
     r.connectMs != null ? `connect ${r.connectMs} ms` : '', `path ${path}`,
+    // what the phone's user waited, and when each step was done, from the phone's side
+    r.phoneMs ? `phone waited ${r.phoneMs.total} ms (try ${r.phoneMs.try}: ${['ice', 'gather', 'send', 'answer', 'open'].map(k => `${k} ${r.phoneMs[k]}`).join(', ')}; car answered in ${r.answerMs})` : '',
     r.rtt?.n ? `rtt ${r.rtt.median}/${r.rtt.p95} ms (n ${r.rtt.n})` : '',
     r.packets != null ? `msgs ${r.packets} lost ${r.missedPct ?? 0}%` : '',
     r.seconds ? `${r.seconds}s` : '', r.apps?.length ? `apps ${r.apps.join(',')}` : '',

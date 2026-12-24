@@ -180,7 +180,7 @@ const loadLink = () => (linkModule ||= import(demo ? './demo-link.js' : './link.
 
 const ERRORS = { expired: 'errExpired', full: 'errFull', network: 'errNetwork', nortc: 'errNortc', kicked: 'kicked', moved: 'moved' };
 const SLOW = 12000;   // ms of trying before it says what may be wrong
-let link = null, session = 0, code = '', connected = false, busy = false, error = null, slowTimer = 0;
+let link = null, session = 0, code = '', connected = false, busy = false, error = null, slowTimer = 0, hintTimer = 0;
 let hello = { slot: 0, color: '#ffb547', app: null, layout: 'stick' };
 
 async function connect(c) {
@@ -213,8 +213,7 @@ function onStatus(status, { reason }) {
     connected = true;
     setBusy(false);
     showPad();
-    padEl.classList.remove('dim');
-    $('reconnect').hidden = true;
+    settled();
     setHashCode(code);   // a reload joins again
     keepAwake();
     link?.send(state);   // what is held now, after a reconnect
@@ -224,9 +223,19 @@ function onStatus(status, { reason }) {
     if (!connected) return;
     padEl.classList.add('dim');
     $('reconnect').hidden = false;
+    hintTimer ||= setTimeout(() => { $('reconnect-text').textContent = t('slow'); }, SLOW);
     return;
   }
   ended(status, reason);
+}
+
+// No longer reconnecting: it worked, or it's over
+function settled() {
+  clearTimeout(hintTimer);
+  hintTimer = 0;
+  padEl.classList.remove('dim');
+  $('reconnect').hidden = true;
+  $('reconnect-text').textContent = t('reconnecting');
 }
 
 // failed or closed: back to the join screen, saying why
@@ -235,8 +244,7 @@ function ended(status, reason) {
   link = null;
   connected = false;
   releaseAll(false);
-  padEl.classList.remove('dim');
-  $('reconnect').hidden = true;
+  settled();
   sheetEl.hidden = true;
   releaseWake();
   showJoin();
@@ -253,6 +261,7 @@ function leave() {
   link = null;
   connected = false;
   l?.close();
+  settled();
   sheetEl.hidden = true;
   setHashCode(null);
   releaseWake();
@@ -630,8 +639,11 @@ function releaseWake() {
 // The lock ends whenever the page is hidden; fingers lifted then never
 // send their touchend here
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) releaseAll();
-  else keepAwake();
+  // back from another app, full screen is gone: the next tap asks for it again
+  if (document.hidden) { releaseAll(); fullscreenTried = false; return; }
+  keepAwake();
+  // a try that was given up on is worth another now that someone is looking
+  if (error === 'network' && !busy && !connected && digits() === code) connect(code);
 });
 
 // Android only: full screen hides the browser's bars, and then the screen

@@ -10,14 +10,14 @@ export const APPS = location.hostname === 'localhost'
 
 // One call to /api/pad; throws with the server's message and status. Bodies go
 // as text/plain, so the call needs no CORS preflight.
-export async function api(op, params = {}, body) {
+export async function api(op, params = {}, body, timeout = 15000) {
   const q = new URLSearchParams({ op, ...params });
   const init = body === undefined
     ? { method: op === 'recv' || op === 'ice' ? 'GET' : 'POST' }
     : { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) };
   let res;
   try {
-    res = await fetch(`${APPS}/api/pad?${q}`, { ...init, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(15000) });
+    res = await fetch(`${APPS}/api/pad?${q}`, { ...init, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeout) });
   } catch (e) {
     throw Object.assign(new Error('network'), { status: 0 });
   }
@@ -26,21 +26,50 @@ export async function api(op, params = {}, body) {
   return out;
 }
 
+// The servers that help the two sides find each other. The relay's password
+// in them lasts 12 hours, so a page left open for days asks again. When it
+// can't ask, it goes on without a relay, and asks again the next time.
 const FALLBACK = { iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }], relay: false };
-export const iceConfig = () => api('ice').catch(() => FALLBACK);
+const ICE_FRESH = 3600e3;
+let ice = null, iceAt = 0, iceAsked = null;
+export function iceConfig() {
+  if (ice && Date.now() - iceAt < ICE_FRESH) return Promise.resolve(ice);
+  return iceAsked ||= api('ice', {}, undefined, 6000)
+    .then(got => { ice = got; iceAt = Date.now(); return got; }, () => FALLBACK)
+    .finally(() => { iceAsked = null; });
+}
 
 // Offers and answers go over the signalling lists whole, not candidate by
-// candidate, so wait for gathering to finish (or give up after a moment)
-export function gathered(pc, ms = 2500) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+// candidate, so gathering has to come first. Call this before
+// setLocalDescription, and wait for it after. All of gathering can take many
+// seconds, as one address that never answers holds it up. So it's over once
+// there's an address of each kind that works between networks (this side as
+// the internet sees it, and the relay), plus a moment for its twin on IPv6.
+export function gathered(pc, relay, ms = 2500) {
   return new Promise(resolve => {
-    const done = () => {
-      if (pc.iceGatheringState !== 'complete') return;
-      pc.removeEventListener('icegatheringstatechange', done);
+    let seen = false, relayed = false, soon = 0, due = Infinity;
+    const late = setTimeout(done, ms);
+    function done() {
+      clearTimeout(late);
+      clearTimeout(soon);
+      pc.removeEventListener('icecandidate', found);
+      pc.removeEventListener('icegatheringstatechange', state);
       resolve();
-    };
-    pc.addEventListener('icegatheringstatechange', done);
-    setTimeout(resolve, ms);
+    }
+    function state() { if (pc.iceGatheringState === 'complete') done(); }
+    function found(e) {
+      const type = e.candidate?.candidate?.match(/ typ (\w+)/)?.[1];
+      seen ||= type === 'srflx';
+      relayed ||= type === 'relay';
+      if (!(relay ? relayed : seen)) return;
+      const left = seen ? 150 : 500;
+      if (performance.now() + left >= due) return;
+      due = performance.now() + left;
+      clearTimeout(soon);
+      soon = setTimeout(done, left);
+    }
+    pc.addEventListener('icecandidate', found);
+    pc.addEventListener('icegatheringstatechange', state);
   });
 }
 
