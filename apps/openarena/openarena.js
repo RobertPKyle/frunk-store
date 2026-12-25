@@ -15,7 +15,7 @@
 // The game's settings (q3config.cfg) are copied to IndexedDB whenever the
 // page is hidden or left. One match per page: leaving it reloads the page.
 
-import { fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
+import { fetchBlock, fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { memberGate } from '../_shared/members.js';
 
@@ -99,9 +99,11 @@ function status(text) { $('status').textContent = text; }
 async function renderLibrary() {
   if (!manifest) {
     try { manifest = await (await fetch('data/maps.json')).json(); } catch {
-      status('Couldn\'t load the list of arenas. Check the connection and try again.');
+      status('Couldn\'t load the list of arenas. Trying again when the connection is back.');
+      setTimeout(renderLibrary, 5000);
       return;
     }
+    status('');
   }
   const have = await storedHashes();
   const ready = f => have.get(f.file) === f.hash;
@@ -293,7 +295,9 @@ async function boot(arena, data) {
   const autoexec = Object.entries(cvars).map(([k, v]) => `set ${k} "${v}"\n`).join('');
   const skill = settings.get('skill', 2);
   const args = ['+set', 'fs_homepath', '/home', '+set', 'com_basegame', 'baseoa', '+map', arena.map, ...botsFor().flatMap(name => ['+addbot', name, String(skill)])];
-  const { default: createQ3 } = await import('./engine/ioquake3.js');
+  // The engine's code is fetched ahead: on its own, the engine would wait for
+  // good if this download stalled. It then finds the file in the cache.
+  const [{ default: createQ3 }] = await Promise.all([import('./engine/ioquake3.js'), fetchBlock('engine/ioquake3.wasm')]);
   const remember = line => { log.push(line); if (log.length > 200) log.shift(); };
   q3 = await createQ3({
     canvas: $('canvas'),
@@ -328,7 +332,7 @@ async function play(arena, btn) {
   try { audio = new AudioContext({ sampleRate: RATE }); } catch {
     try { audio = new AudioContext(); } catch { audio = null; }
   }
-  if (audio && !settings.get('sound', true)) audio.suspend();
+  if (audio) holdSound(audio);
   try {
     loading(arena.title, 'Loading…', 0);
     const data = await files(arena);
@@ -354,6 +358,14 @@ async function play(arena, btn) {
 }
 
 // ---------- sound ----------
+
+// As a game starts, SDL resumes a sound context that it finds suspended. This
+// one stays suspended while the sound is off or the page is out of sight.
+function holdSound(context) {
+  const resume = context.resume;
+  context.resume = () => (settings.get('sound', true) && !document.hidden ? resume.call(context) : Promise.resolve());
+  if (!settings.get('sound', true)) context.suspend();
+}
 
 // The browser may hold the sound back until a tap (the AudioContext stays
 // suspended); any tap on the game then starts it, and the button says so
@@ -395,7 +407,9 @@ function readPads(s) {
   const standard = pads.filter(p => p.mapping === 'standard');
   const raw = pads.filter(p => p.mapping !== 'standard');
   for (const p of standard.length ? standard : raw) readPad(p, s);
-  if (standard.length) for (const p of raw) padDirs(p, s);
+  // On a controller with sticks those axes are the left stick over again:
+  // counted twice, it would turn while it steps sideways
+  if (standard.length && !s.leftStick) for (const p of raw) padDirs(p, s);
 }
 
 function padDirs(p, s) {
@@ -421,6 +435,7 @@ function readPad(p, s) {
   }
   if (Math.abs(ax[2] || 0) > 0.5 || Math.abs(ax[3] || 0) > 0.5) twinStick.add(p.index);
   const lx = dead(ax[0] || 0), ly = dead(ax[1] || 0);
+  if (lx || ly) s.leftStick = true;
   s.forward -= ly;
   if (twinStick.has(p.index)) {
     s.side += lx;
@@ -438,7 +453,7 @@ function readPad(p, s) {
   if (on(14)) s.dirs.add('left');
   if (on(15)) s.dirs.add('right');
   for (const [i, b] of [[1, 'a'], [0, 'b'], [2, 'x'], [3, 'y'], [4, 'l'], [5, 'r'], [6, 'lt'], [7, 'rt'], [8, 'select'], [9, 'start']]) if (on(i)) s.held.add(b);
-  const swapped = /tesla virtual/i.test(p.id);
+  const swapped = window.__frunkPad?.swapped?.(p);   // the letters, for the menus
   if (on(swapped ? 1 : 0)) s.held.add('pick');
   if (on(swapped ? 0 : 1)) s.held.add('back');
 }
@@ -625,14 +640,16 @@ function look(p, e) {
   if (q3 && mode === 'game') q3._web_look(dx * LOOK, dy * LOOK);
 }
 
-// The menus' pointer, put where the finger (or mouse) is. The menus draw
-// in a 640x480 space, centred and scaled to the screen's height on wider
+// The menus' pointer, put where the finger (or mouse) is. The picture is
+// centred in the canvas, in the shape it had when the game started; the menus
+// draw in a 640x480 space, centred and scaled to the screen's height on wider
 // screens; web_pointer moves the pointer from the top left corner, which
 // (as the game counts it) is minus the side margin in screen pixels.
 function pointerAt(e) {
   const c = $('canvas'), r = c.getBoundingClientRect();
   const W = c.width, H = c.height;
-  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  const size = Math.min(r.width / W, r.height / H);
+  const x = (e.clientX - r.left - r.width / 2) / size + W / 2, y = (e.clientY - r.top - r.height / 2) / size + H / 2;
   const wide = W * 480 > H * 640;
   const scale = wide ? H / 480 : W / 640, bias = wide ? (W - H * 640 / 480) / 2 : 0;
   q3._web_pointer(Math.round((x - bias) / scale + bias), Math.round(y / (H / 480)));

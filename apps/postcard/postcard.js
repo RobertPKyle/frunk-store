@@ -11,6 +11,7 @@ const SETTINGS_KEY = 'postcard.settings';
 const LINES = ['Wish you were here', 'Made it!', 'Charging up', 'Camping tonight', 'Road trip!', 'Having a great time', 'Greetings from the road'];
 const MAX_NAME = 28, MAX_LINE = 42;
 const WAIT = 12_000;     // past this, the card goes ahead without what's still on its way
+const NO_NAME = 'No connection for the town\'s name. You can type your own.';
 
 const $ = id => document.getElementById(id);
 const card = $('card');
@@ -26,10 +27,13 @@ const spec = {
 };
 let place = null;
 let names = [];          // what this spot could be called
+let areas = new Map();   // name -> the state that goes with it; '' -> for a name of your own
+let nameChosen = false;  // from the list
 let customName = false, customLine = !LINES.includes(saved.line) && !!saved.line, paletteChosen = false;
 let mapImage = null, mapKey = '', ridges = null, ridgesKey = '';
 let token = 0;
 let lookedUp = true;     // false: the town's name or the weather didn't arrive
+let nextCheck = 0;       // when the weather is due to be asked for again
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
@@ -109,16 +113,23 @@ async function loadAssets() {
 // The name people would use, then wider ones. The street address isn't asked
 // for: a town is all a postcard needs.
 async function lookUpNames(p) {
-  const list = [];
+  const list = [], areas = new Map();
   if (!/^Here\b/.test(p.name)) list.push(p.name);
-  let area = '', ok = false;
+  let ok = false;
   try {
     const here = await townAt(p.lat, p.lon);
     for (const n of [...here.towns, here.area, here.country]) if (n && !list.includes(n)) list.push(n);
-    area = here.area || here.country;
+    areas.set('', here.area || here.country);
+    here.towns.forEach((n, i) => areas.set(n, here.areas[i] || here.country));
+    for (const n of [here.area, here.country]) areas.set(n, '');   // a state or a country goes alone
     ok = true;
   } catch {}
-  return { list: list.filter(n => n.length <= MAX_NAME), area, ok };
+  return { list: list.filter(n => n.length <= MAX_NAME), areas, ok };
+}
+
+function setName(name) {
+  spec.name = name;
+  spec.area = areas.get(name) ?? areas.get('') ?? '';
 }
 
 // The same forecast Weather uses (and the same 1 km cell, so often the CDN's
@@ -151,54 +162,84 @@ async function setPlace(p) {
   spec.lat = p.lat;
   spec.lon = p.lon;
   spec.date = localDate();
-  customName = false;
-  names = /^Here\b/.test(p.name) ? [] : [p.name];
-  spec.name = names[0] || 'The Open Road';
-  spec.area = '';
+  spec.temp = '';
+  spec.weather = null;
+  customName = nameChosen = false;
+  names = /^Here\b/.test(p.name) || p.name.length > MAX_NAME ? [] : [p.name];
+  areas = new Map();
+  setName(names[0] || 'The Open Road');
   renderNames();
   changed();
   await lookUp(p, mine);
 }
 
 // The town's name and the weather. Run again when a connection comes back; a
-// name someone typed stays.
+// name someone chose or typed stays.
 async function lookUp(p, mine) {
   const [found, weather] = await Promise.all([lookUpNames(p), lookUpWeather(p).catch(() => null)]);
   if (mine !== token) return;
   lookedUp = found.ok && !!weather;
   names = found.list;
-  if (names[0] && !customName) spec.name = names[0];
-  if (!found.ok && !names.length) setStatus('No connection for the town\'s name. You can type your own.');
-  spec.area = found.area && found.area !== spec.name ? found.area : '';
-  if (weather?.current) {
-    const c = weather.current;
-    const f = useFahrenheit();
-    spec.temp = `${Math.round(f ? c.temperature_2m * 9 / 5 + 32 : c.temperature_2m)}°${f ? 'F' : 'C'}`;
-    spec.weather = c.weather_code;
-    // Its time string is local to the spot, which matters for a picked place far away
-    spec.date = (c.time || '').slice(0, 10) || spec.date;
-    if (!paletteChosen) spec.palette = paletteFor(+(c.time || '').slice(11, 13), !!c.is_day);
-  }
+  areas = found.areas;
+  setName(names[0] && !customName && !nameChosen ? names[0] : spec.name);
+  if (!found.ok && !names.length) setStatus(NO_NAME);
+  else if ($('status').textContent === NO_NAME) setStatus('');
+  useWeather(weather);
   renderNames();
   renderLooks();
   changed();
 }
 
+function useWeather(weather) {
+  const c = weather?.current;
+  if (!c) return;
+  const f = useFahrenheit();
+  spec.temp = `${Math.round(f ? c.temperature_2m * 9 / 5 + 32 : c.temperature_2m)}°${f ? 'F' : 'C'}`;
+  spec.weather = c.weather_code;
+  // Its time string is local to the spot, which matters for a picked place far away
+  spec.date = (c.time || '').slice(0, 10) || spec.date;
+  if (!paletteChosen) spec.palette = paletteFor(+(c.time || '').slice(11, 13), !!c.is_day);
+  nextCheck = Date.now() + 3600_000;
+}
+
+// Left open overnight, a card would still have yesterday's date and weather
+setInterval(async () => {
+  if (!place || document.hidden || Date.now() < nextCheck) return;
+  nextCheck = Date.now() + 600_000;   // with no answer, the next try is in ten minutes
+  const mine = token, weather = await lookUpWeather(place).catch(() => null);
+  if (!weather || mine !== token) return;
+  useWeather(weather);
+  renderLooks();
+  changed();
+}, 60_000);
+
+async function choose(options) {
+  const p = await pickPlace(options);
+  if (!p) return;
+  asked++;
+  setPlace(p);
+}
+
 // At start, a car with no fix yet uses the saved place. A tap on Here asks.
+// A place picked meanwhile wins over a location that arrives late.
+let asked = 0;
 function useCar(quiet) {
-  if (!navigator.geolocation) { pickPlace().then(setPlace); return; }
+  if (!navigator.geolocation) { choose(); return; }
+  const mine = ++asked;
   $('placeBtn').textContent = 'Finding this car…';
   navigator.geolocation.getCurrentPosition(
     pos => {
+      if (mine !== asked) return;
       const p = herePlace(pos.coords.latitude, pos.coords.longitude);
       savePlace(p);
       setPlace(p);
     },
     err => {
+      if (mine !== asked) return;
       $('placeBtn').textContent = place?.name || 'Set location';
       const had = quiet === true && (place || getPlace());
       if (had) setPlace(had);
-      else pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
+      else choose({ required: !place, note: locationError(err) });
     },
     { timeout: 12000, maximumAge: 60_000 },
   );
@@ -225,14 +266,15 @@ function renderNames() {
   const box = $('names');
   const parts = names.map(n => chip(n, !customName && spec.name === n, () => {
     customName = false;
-    spec.name = n;
+    nameChosen = true;
+    setName(n);
     renderNames();
     changed();
   }));
   if (customName) {
     const input = typeBox(spec.name, MAX_NAME, 'Name on the card', value => {
       if (!value.trim()) return;
-      spec.name = value;
+      setName(value);
       changed();
     });
     parts.push(input);
@@ -296,7 +338,7 @@ function renderLooks() {
   $('looks').replaceChildren(...parts);
 }
 
-$('placeBtn').onclick = () => pickPlace().then(setPlace);
+$('placeBtn').onclick = () => choose();
 $('hereBtn').onclick = () => useCar();
 addEventListener('online', () => {
   if (!place) return;
@@ -318,5 +360,5 @@ renderLooks();
   const had = getPlace();
   if (granted) useCar(true);
   else if (had) setPlace(had);
-  else setPlace(await pickPlace({ required: true }));
+  else choose({ required: true });
 })();

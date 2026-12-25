@@ -24,6 +24,7 @@ const decimalMark = lang => new Intl.NumberFormat(lang).formatToParts(1.5).find(
 function priceHtml(p, lang) {
   if (!(p > 0)) return '–';
   if (p >= 1) return '$' + p.toLocaleString(lang, { maximumFractionDigits: p >= 1000 ? 0 : 2, minimumFractionDigits: p >= 1000 ? 0 : 2 });
+  p = +p.toPrecision(4);   // first, as 0.0000099999 rounds up into one zero less
   if (p >= 0.001) return '$' + p.toLocaleString(lang, { maximumSignificantDigits: 4 });
   const zeros = -Math.floor(Math.log10(p)) - 1;
   const digits = String(Math.round(p * 10 ** (zeros + 4))).slice(0, 4).replace(/0+$/, '') || '0';

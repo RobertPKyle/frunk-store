@@ -19,9 +19,11 @@ export const stateOf = county => byFips.get(county.slice(0, 2)) || { code: '', n
 
 // "Cook" -> "Cook County". Louisiana has parishes, Alaska boroughs, and some
 // cities (numbered from 510, as St. Louis is) belong to no county.
+const CITY_IN_NAME = ['51036', '51095'];   // Charles City and James City, Virginia, are counties all the same
 export function countyName(county, name) {
   const { code } = stateOf(county);
   if (code === 'LA') return `${name} Parish`;
-  if (['AK', 'DC', 'GU', 'PR', 'VI'].includes(code) || (+county.slice(2) >= 510 && ['MD', 'MO', 'NV', 'VA'].includes(code)) || / City$/.test(name)) return name;
+  if (['AK', 'DC', 'GU', 'PR', 'VI'].includes(code) || (+county.slice(2) >= 510 && ['MD', 'MO', 'NV', 'VA'].includes(code)) || (/ City$/.test(name) && !CITY_IN_NAME.includes(county))) return name;
+  if (/ County$/.test(name)) return name;   // the Census writes Honolulu's as "Honolulu City and County"
   return `${name} County`;
 }

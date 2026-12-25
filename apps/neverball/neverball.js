@@ -8,7 +8,7 @@
 // seconds rather than at every write (IDBFS's autoPersist), and when the page
 // is hidden or left. Sound goes through audio.js.
 
-import { fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
+import { fetchPackage, loadSaves, padMenu, reason } from '../_shared/gamepage.js';
 import { mbOf } from '../_shared/engine.js';
 import { memberGate } from '../_shared/members.js';
 
@@ -34,6 +34,7 @@ const NO_LOAD = 'Couldn\'t load the game. Check the connection and try again.';
 function failed(text, title) {
   if (title) $('failedTitle').textContent = title;
   running = false;
+  audioContext()?.close().catch(() => {});   // the engine may run on behind this, and its sound with it
   $('loading').hidden = true;
   $('failedText').textContent = text;
   $('failed').hidden = false;
@@ -166,10 +167,7 @@ async function play() {
     const FS = game.FS;
     FS.mkdir(USER);
     FS.mount(game.IDBFS, {}, USER);
-    await new Promise(resolve => FS.syncfs(true, err => {
-      if (err) console.warn('loading settings failed', err);
-      resolve();
-    }));
+    await loadSaves(FS, USER);
     window.neverballQuit = () => { syncfs().finally(() => location.reload()); };
     running = true;
     engineStart = performance.now();
@@ -192,20 +190,18 @@ window.neverballStats = () => ({ frames, running, states: game?.neverballStates 
 
 // ---------- what the game wrote ----------
 
-let syncing = false, syncAgain = false, syncs = 0;
+// A write takes the files as they were when it began, so a call made during
+// one waits for another after it: that one has what was saved just before leaving
+let syncing = null, syncNext = null, syncs = 0;
 function syncfs() {
-  return new Promise(resolve => {
-    if (!game) return resolve();
-    if (syncing) { syncAgain = true; return resolve(); }
-    syncing = true;
-    syncs++;
-    game.FS.syncfs(false, err => {
-      if (err) console.warn('saving failed', err);
-      syncing = false;
-      if (syncAgain) { syncAgain = false; syncfs(); }
-      resolve();
-    });
-  });
+  if (!game) return Promise.resolve();
+  if (syncing) return syncNext ||= syncing.then(() => { syncNext = null; return syncfs(); });
+  syncs++;
+  syncing = new Promise(resolve => game.FS.syncfs(false, err => {
+    if (err) console.warn('saving failed', err);
+    resolve();
+  })).catch(() => {}).then(() => { syncing = null; });
+  return syncing;
 }
 setInterval(() => { if (running && !document.hidden) syncfs(); }, 5000);
 

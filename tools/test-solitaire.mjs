@@ -371,6 +371,28 @@ check('every game: undo takes each move back exactly, and a saved game plays on 
   }
 });
 
+check('every game: following the hints never comes back to the same table', () => {
+  for (const game of ORDER) {
+    const G = MODS[game];
+    for (const opt of OPTS[game]) {
+      for (let g = 0; g < 100; g++) {
+        const s = G.deal(opt, 5000 + g);
+        const seen = new Set();
+        while (!G.won(s) && !core.finishes(G, s)) {
+          // Pyramid's stock may go round with nothing played, but only three times
+          const table = JSON.stringify([s.piles, s.down, game === 'pyramid' && s.k]);
+          assert(!seen.has(table), `${game} ${opt || ''} deal ${s.seed}: the hints go round in circles after ${seen.size} moves`);
+          seen.add(table);
+          const m = G.hint(s);
+          if (!m) break;
+          core.apply(G, s, m);
+          for (let up; (up = G.safe(s));) core.apply(G, s, up);
+        }
+      }
+    }
+  }
+});
+
 const GAMES_N = +process.env.GAMES || 300;
 const results = {};
 check(`every game: ${GAMES_N} hint-played games keep every card and never break a rule`, () => {

@@ -88,6 +88,20 @@ async function clickTo(button, target) {
     try { return await target.waitFor({ timeout: 8000 }); } catch (e) { if (tries === 2) throw e; }
   }
 }
+// Until the apps' cache has these files. waitForFunction can't ask that: it
+// takes an async function's promise for a yes, and doesn't wait.
+async function untilCached(target, ...paths) {
+  for (const end = Date.now() + 15000; ; ) {
+    const missing = await target.evaluate(async paths => {
+      const out = [];
+      for (const path of paths) if (!(await caches.match(path))) out.push(path);
+      return out;
+    }, paths);
+    if (!missing.length) return;
+    if (Date.now() > end) throw new Error(`never cached: ${missing.join(', ')}`);
+    await new Promise(r => setTimeout(r, 200));
+  }
+}
 // what the hub's grid shows: the listed apps, then the partner games (partner entries with tags)
 const gridApps = catalog => [...catalog.apps.filter(app => !app.unlisted), ...(catalog.partners ?? []).filter(p => p.tags)];
 async function openFromHub(name) {
@@ -184,6 +198,32 @@ await check('home button closes app', async () => {
   await page.click('#home');
   await page.waitForSelector('#runner', { state: 'hidden' });
   if (new URL(page.url()).pathname !== '/') throw new Error(`URL not reset: ${page.url()}`);
+});
+
+await check('an app closed just before another one opens still finishes its save', async () => {
+  await openFromHub(/Brick Breaker/);
+  // stands in for a game that needs a moment to save
+  await page.frames().find(f => f.url().includes('/breakout/')).evaluate(() => {
+    localStorage.removeItem('e2e.saved');
+    parent.postMessage({ frunk: 'save-on-close' }, '*');
+    addEventListener('message', e => {
+      if (e.data?.frunk === 'close') setTimeout(() => { localStorage.setItem('e2e.saved', '1'); parent.postMessage({ frunk: 'closed' }, '*'); }, 400);
+    });
+  });
+  await page.waitForTimeout(100);
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
+  await page.locator('#grid').getByRole('button', { name: /Retro Console/ }).click();
+  await page.waitForSelector('#loading', { state: 'hidden' });
+  await page.waitForFunction(() => document.querySelectorAll('iframe').length === 1, null, { timeout: 3000 });
+  const saved = await page.frames().find(f => f.url().includes('/retro/')).evaluate(() => {
+    const was = localStorage.getItem('e2e.saved');
+    localStorage.removeItem('e2e.saved');
+    return was;
+  });
+  if (!saved) throw new Error('its save was cut off');
+  await page.click('#home');
+  await page.waitForSelector('#runner', { state: 'hidden' });
 });
 
 await check('home button closes apps opened one after another', async () => {
@@ -327,6 +367,27 @@ await check('hub favorites: a star puts an app on its own shelf, by touch and co
   if (await page.locator('.shelf[data-shelf="favorites"]').count()) throw new Error('the Favorites shelf stayed when empty');
   const kept = await page.evaluate(() => localStorage.getItem('hub.favorites'));
   if (kept !== '[]') throw new Error(`favorites kept as ${kept}`);
+});
+
+await check('hub fits a phone, with the phone controller\'s banner and sheet', async () => {
+  const context = await outsider({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
+  try {
+    const phone = await context.newPage();
+    for (const lang of ['en', 'de', 'nl', 'ja']) {
+      await phone.addInitScript(lang => { try { localStorage.setItem('hub.lang', JSON.stringify(lang)); } catch {} }, lang);
+      await phone.goto(base + '/');
+      await phone.waitForSelector('#grid .card');
+      await phone.locator('#padPromoHide').waitFor();
+      const [wide, close] = await phone.evaluate(() => [document.documentElement.scrollWidth, document.getElementById('padPromoHide').getBoundingClientRect().right]);
+      if (wide > 360 || close > 360) throw new Error(`${lang}: the page is ${wide} px wide, the banner's × ends at ${close}`);
+      if (lang === 'en') await phone.screenshot({ path: shots + 'hub-phone.png' });
+      await phone.click('#padBtn');
+      const over = await phone.evaluate(() => { const c = document.querySelector('.pad-card'); return c.scrollWidth - c.clientWidth; });
+      if (over > 0) throw new Error(`${lang}: the phone controller's sheet is ${over} px too wide`);
+    }
+  } finally {
+    await context.close();
+  }
 });
 
 await check('hub footer links open in the same tab', async () => {
@@ -908,7 +969,8 @@ await check('police tech shows kinds, agencies, sources and the whole country', 
     // An agency, its records and a source's code; the kind picked comes first
     await clickTo(rows.first(), app.locator('.entry').first());
     if (!/Drones/.test(await app.locator('.entry h3').first().innerText())) throw new Error('the kind picked is not first');
-    await clickTo(app.locator('.src').first(), app.locator('.code img, .code canvas').first());
+    // the QR library draws a canvas, then hides it behind an image of itself
+    await clickTo(app.locator('.src').first(), app.locator('.code img:visible, .code canvas:visible').first());
     await page.screenshot({ path: shots + 'policetech-agency.png' });
     await clickTo(app.locator('#backBtn'), app.locator('#kinds'));
     await tile('Drones').click();
@@ -1364,6 +1426,16 @@ await check('chess vs stockfish plays, takes back, hints, promotes and resumes',
   if (!(await app.locator('#hint').isDisabled())) throw new Error('hint is on after the game ended');
   await until(() => document.querySelectorAll('.sq.check').length === 1);
 
+  // a mate by the player ends it too: the engine isn't asked for an answer
+  await saved({ moves: ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6'], you: 'w', level: 0 });
+  await until(() => document.querySelectorAll('#moves i').length === 6);
+  await tap('h5');
+  await tap('f7');
+  await statusIs('Checkmate. You win!');
+  await page.waitForTimeout(1500);
+  const end = await app.locator('#status').textContent();
+  if (!end.includes('Checkmate. You win!')) throw new Error(`after a mate by the player it says "${end}"`);
+
   // playing Black: the board turns round and the engine moves first
   await app.locator('#new').click();
   await app.locator('[data-color="b"]').click();
@@ -1423,6 +1495,14 @@ await check('mahjong plays a hand, scores a win, saves, resumes and speaks Chine
   await app.locator('#startBtn').click();
   await app.locator('#hand [data-i]').first().waitFor();
   await put(await game());
+  await app.locator('#hand [data-i]').first().waitFor();
+
+  // New game asks for a second tap, which opens the setup sheet, in the middle of a game too
+  await app.locator('#menuBtn').click();
+  await app.locator('[data-menu="new"]').click();
+  if (!await app.locator('#menu').isVisible()) throw new Error('the first tap on New game closed the menu');
+  await app.locator('[data-menu="new"]').click();
+  await app.locator('#keepBtn').click();
   await app.locator('#hand [data-i]').first().waitFor();
 
   // play to the end of the hand, throwing the newest tile and passing on every claim
@@ -1597,7 +1677,8 @@ await check('wagon trail sets out, crosses a river, hunts, resumes and finishes 
     if (s.phase === 'river') break;
     if (await app.locator('#dialog').isVisible()) { await app.locator('#dlgBtns button').first().click(); continue; }
     const go = app.locator('#go');
-    if (await go.isVisible() && !(await go.textContent()).includes('Stop')) await go.click();
+    // (the button can go between the two questions, as the wagon reaches the river)
+    if (await go.isVisible() && !(await go.textContent({ timeout: 500 }).catch(() => 'Stop')).includes('Stop')) await go.click();
     await page.waitForTimeout(100);
   }
   await closeDialogs();
@@ -1888,6 +1969,25 @@ await check('paying on a phone opens the car and its hub cards', async () => {
     await app.getByText('This screen was signed out').waitFor();
     await car.locator('#home').click();
     await card('doom').locator('.tag.lock').waitFor();
+  });
+});
+
+await check('a screen that scans in again still counts as one', async () => {
+  needPretend();
+  const members = async (op, body) => (await fetch(`${APPS}/api/members?op=${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const { pass } = await members('code', { code: (await members('dev-gift', { tier: 'full', days: 1 })).code });
+  await withOutsiders(async car => {
+    await car.goto(`${APPS}/member/`);
+    for (let i = 0; i < 2; i++) {
+      if (i) await car.getByRole('button', { name: 'Show a code' }).click();
+      const lid = new URL(await car.locator('.mj-code a').getAttribute('href')).searchParams.get('link');
+      const left = i ? car.waitForResponse(/op=leave/) : null;
+      await members('approve', { pass, lid });
+      await car.getByRole('heading', { name: 'This screen has Full' }).waitFor();
+      await left;
+      const { screens } = await members('me', { pass });
+      if (screens !== 1) throw new Error(`after ${i + 1} scans of one screen, ${screens} count as open`);
+    }
   });
 });
 
@@ -4652,7 +4752,8 @@ await check('duke nukem 3d plays the shareware with touch and a controller and c
 await check('duke nukem 3d takes the full game from a phone', async () => {
   await openFromHub(/Duke Nukem 3D/);
   // Made-up GRPs: the full game's (with a second episode), the
-  // shareware's, and a file that isn't one
+  // shareware's, one that ends before its last file does, and a file that
+  // isn't one
   const grp = names => {
     const head = Buffer.alloc(16 + 16 * names.length);
     head.write('KenSilverman');
@@ -4662,6 +4763,9 @@ await check('duke nukem 3d takes the full game from a phone', async () => {
   };
   writeFileSync(shots + 'DUKE3D.GRP', grp(['GAME.CON', 'E1L1.MAP', 'E2L1.MAP']));
   writeFileSync(shots + 'SHARE.GRP', grp(['GAME.CON', 'E1L1.MAP']));
+  const cut = grp(['GAME.CON', 'E1L1.MAP', 'E2L1.MAP']);
+  cut.writeUInt32LE(100, 16 + 12);
+  writeFileSync(shots + 'CUT.GRP', cut);
   writeFileSync(shots + 'notes.grp', 'not a grp');
   await appFrame().getByRole('button', { name: 'Get files from phone' }).click();
   await appFrame().getByRole('button', { name: 'I own my games' }).click();
@@ -4671,10 +4775,10 @@ await check('duke nukem 3d takes the full game from a phone', async () => {
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
   await phone.goto(link);
   const [pick] = await Promise.all([phone.waitForEvent('filechooser'), phone.getByRole('button', { name: 'Choose games' }).click()]);
-  await pick.setFiles([shots + 'DUKE3D.GRP', shots + 'SHARE.GRP', shots + 'notes.grp']);
+  await pick.setFiles(['DUKE3D.GRP', 'SHARE.GRP', 'CUT.GRP', 'notes.grp'].map(f => shots + f));
   await phone.locator('#files li.ok').waitFor({ timeout: 20000 });
-  await phone.locator('#files li.bad').nth(1).waitFor({ timeout: 5000 });
-  if (await phone.locator('#files li.ok').count() !== 1) throw new Error('the shareware GRP or the non-GRP was sent');
+  await phone.locator('#files li.bad').nth(2).waitFor({ timeout: 5000 });
+  if (await phone.locator('#files li.ok').count() !== 1) throw new Error('the shareware GRP, the cut one or the non-GRP was sent');
   await phone.close();
   await appFrame().locator('#received li:not(.bad):not(.busy)').filter({ hasText: 'Duke Nukem 3D' }).waitFor({ timeout: 20000 });
   await appFrame().getByRole('button', { name: 'Done' }).click();
@@ -5012,6 +5116,58 @@ await check('block builder makes a world, digs with touch, saves when left and r
   await appFrame().locator('.world').filter({ hasText: 'World 1' }).waitFor({ timeout: 5000 });
 });
 
+await check('block builder picks with A and goes back with B in its menus, wherever a controller has them', async () => {
+  await openFromHub(/Block Builder/);
+  const frame = () => page.frames().find(f => f.url().includes('/blocks/'));
+  // The car's two listings of an 8BitDo Zero 2 (A on the right) or an Xbox controller
+  await frame().evaluate(() => {
+    const pad = (id, mapping, index) => ({ id, index, mapping, connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) });
+    window.plug = id => { window.fakePads = [pad(id, '', 0), pad('Tesla Virtual Gamepad', 'standard', 1)]; };
+    navigator.getGamepads = () => window.fakePads || [];
+  });
+  // the world of the check above, or a new one
+  await appFrame().locator('#landSeg').getByRole('button', { name: 'Flat' }).click();
+  await appFrame().getByRole('button', { name: /^(Play World 1|Make world)/ }).first().click();
+  await appFrame().locator('#loading').waitFor({ state: 'hidden', timeout: 60000 });
+  await page.waitForTimeout(1500);
+  // The menus have a gray button at the bottom, where the game shows the brown ground
+  const inMenu = async () => {
+    const box = await appFrame().locator('#canvas').boundingBox();
+    const png = await page.screenshot({ clip: { x: box.x + box.width / 2 - 140, y: box.y + box.height * 0.91, width: 30, height: 8 } });
+    return page.evaluate(async png => {
+      const image = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }));
+      const c = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      c.drawImage(image, 0, 0);
+      const { data } = c.getImageData(0, 0, image.width, image.height), sum = [0, 0, 0];
+      for (let i = 0; i < data.length; i++) if (i % 4 < 3) sum[i % 4] += data[i] * 4 / data.length;
+      return Math.max(...sum) - Math.min(...sum) < 8;
+    }, [...png]);
+  };
+  const press = async b => {
+    const hold = on => frame().evaluate(([b, on]) => { Object.assign(window.fakePads[1].buttons[b], { pressed: on, value: +on }); }, [b, on]);
+    await hold(true);
+    await page.waitForTimeout(250);
+    await hold(false);
+    await page.waitForTimeout(500);
+  };
+  for (const [id, a, b] of [['8BitDo Zero 2 gamepad (Vendor: 2dc8 Product: 3230)', 1, 0], ['Microsoft Controller (Vendor: 045e Product: 0b12)', 0, 1]]) {
+    await frame().evaluate(id => window.plug(id), id);
+    await page.waitForTimeout(300);
+    if (await inMenu()) throw new Error('the check takes the game for a menu');
+    await press(9);
+    if (!await inMenu()) throw new Error(`${id}: Start opened no menu`);
+    // the D-pad lights the next item, A opens it, and B goes back to the game
+    await press(13);
+    const before = await appFrame().locator('#canvas').screenshot();
+    await press(a);
+    if (before.equals(await appFrame().locator('#canvas').screenshot())) throw new Error(`${id}: A picked nothing`);
+    if (!await inMenu()) throw new Error(`${id}: A went back`);
+    await press(b);
+    if (await inMenu()) throw new Error(`${id}: B didn't go back`);
+  }
+  await page.screenshot({ path: shots + 'blocks-pad.png' });
+});
+
 await check('craft 4k breaks and places with touch, saves when left and keeps the world', async () => {
   await openFromHub(/Craft 4K/);
   const frame = () => page.frames().find(f => f.url().includes('/craft4k/'));
@@ -5245,6 +5401,52 @@ await check('sopwith starts by touch, ends a game and picks menus by controller'
   await until('a level by controller', s => s.screen === 2 && s.padSeen);
 });
 
+// A game that went on without its saves would write its empty folder over them
+await check('sopwith leaves saves it can\'t read alone', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    const p = await context.newPage();
+    // the files stored for the game, after adding one
+    const files = add => p.evaluate(add => new Promise((resolve, reject) => {
+      const r = indexedDB.open('/libsdl', 21);
+      r.onupgradeneeded = () => r.result.createObjectStore('FILE_DATA').createIndex('timestamp', 'timestamp', { unique: false });
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => {
+        const tx = r.result.transaction('FILE_DATA', 'readwrite'), store = tx.objectStore('FILE_DATA');
+        if (add) store.put({ timestamp: new Date(), mode: 0o100666, contents: new Uint8Array(3) }, add);
+        const keys = store.getAllKeys();
+        tx.oncomplete = () => { r.result.close(); resolve(keys.result); };
+      };
+    }), add);
+    await p.goto(`${appsBase}/sw-register.js`);   // a page of the same site, without the game
+    await files('/libsdl/old.sav');
+    // the game's own tries to open them fail
+    await p.addInitScript(() => {
+      const { open } = IDBFactory.prototype;
+      window.opensFailed = 0;
+      window.opensFail = true;
+      IDBFactory.prototype.open = function (name, ...rest) {
+        if (name !== '/libsdl' || !window.opensFail) return open.call(this, name, ...rest);
+        window.opensFailed++;
+        const r = { error: new DOMException('Internal error opening backing store for indexedDB.open.', 'UnknownError') };
+        setTimeout(() => r.onerror({ target: r, preventDefault() {} }));
+        return r;
+      };
+    });
+    await p.goto(`${appsBase}/sopwith/`);
+    await p.locator('#play').first().tap();
+    await p.waitForFunction(() => window.sopwithStats?.().screen === 1, null, { timeout: 30000 });
+    // the storage is back, and the game saves as the hub closes it
+    await p.evaluate(() => { window.opensFail = false; postMessage({ frunk: 'close' }, '*'); });
+    await p.waitForTimeout(1500);
+    const left = await files();
+    if (!left.includes('/libsdl/old.sav')) throw new Error(`the save is gone, what's left: ${left}`);
+    if (await p.evaluate(() => window.opensFailed) !== 2) throw new Error('a failed read isn\'t tried once more');
+  } finally {
+    await context.close();
+  }
+});
+
 await check('billiards plays 8-ball by touch and controller with nothing from other sites, and goes back to its games', async () => {
   await openFromHub(/^Billiards$/);
   const frame = () => page.frames().find(f => f.url().includes('/billiards/'));
@@ -5356,6 +5558,25 @@ await check('a place from the car\'s location follows the car', async () => {
   await page.context().clearPermissions();
 });
 
+await check('a place from the search gets the clock kept there', async () => {
+  const { zoneFor } = await import('../apps/_shared/timezones.js');
+  const wrong = [
+    ['Miami', 25.76, -80.19, 'US', 'Florida', 'America/New_York'],
+    ['Destin', 30.39, -86.5, 'US', 'Florida', 'America/Chicago'],
+    ['Phoenix', 33.45, -112.07, 'US', 'Arizona', 'America/Phoenix'],
+    ['Kayenta, in the Navajo Nation', 36.73, -110.25, 'US', 'Arizona', 'America/Denver'],
+    ['First Mesa, of the Hopi', 35.84, -110.38, 'US', 'Arizona', 'America/Phoenix'],
+    ['Nashville', 36.16, -86.78, 'US', 'Tennessee', 'America/Chicago'],
+    ['Dayton, Tennessee', 35.49, -85.01, 'US', 'Tennessee', 'America/New_York'],
+    ['Québec', 46.81, -71.21, 'CA', 'Quebec', 'America/Toronto'],
+    ['Calgary', 51.05, -114.07, 'CA', 'Alberta', 'America/Edmonton'],
+    ['Alice Springs', -23.7, 133.88, 'AU', 'Northern Territory', 'Australia/Darwin'],
+    ['Dunedin', -45.87, 170.5, 'NZ', 'Otago', 'Pacific/Auckland'],
+    ['Guam', 13.47, 144.75, 'US', undefined, 'Pacific/Guam'],
+  ].map(([name, lat, lon, cc, state, tz]) => [name, tz, zoneFor(lat, lon, cc, state)]).filter(([, tz, got]) => got !== tz);
+  if (wrong.length) throw new Error(wrong.map(([name, tz, got]) => `${name}: ${got}, not ${tz}`).join('; '));
+});
+
 await check('an app and the hub\'s icons, seen once, open again with no connection', async () => {
   // a browser that has never been here: the app's files load before its
   // service worker runs, and are handed to it once it does
@@ -5366,7 +5587,7 @@ await check('an app and the hub\'s icons, seen once, open again with no connecti
     await p.frameLocator('#frame').locator('.tile').first().waitFor();
     await p.evaluate(() => navigator.serviceWorker.ready);
     const app = p.frames().find(f => f.url().includes('/sleep/'));
-    await app.waitForFunction(async () => !!(await caches.match('/_shared/ambient.js')), null, { timeout: 10000 });
+    await untilCached(app, '/sleep/', '/_shared/ambient.js');
     await context.setOffline(true);
     await p.goto(base + '/app/sleep');
     await p.frameLocator('#frame').locator('.tile').first().waitFor({ timeout: 10000 });
@@ -5376,6 +5597,45 @@ await check('an app and the hub\'s icons, seen once, open again with no connecti
     await p.waitForFunction(() => [...document.querySelectorAll('#grid .card img')].every(i => i.complete));
     const missing = await p.locator('#grid .card img').evaluateAll(imgs => imgs.filter(i => !i.naturalWidth).length);
     if (missing) throw new Error(`${missing} app icons missing offline after one visit`);
+  } finally {
+    await context.close();
+  }
+});
+
+await check('an engine still on its way when its page has loaded is kept for offline too', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 }, hasTouch: true });
+  try {
+    const p = await context.newPage();
+    await p.route('**/craft4k/engine/craft4k.js', async route => { await new Promise(r => setTimeout(r, 2500)); await route.continue(); });
+    await p.goto(`${appsBase}/craft4k/`);
+    await untilCached(p, '/craft4k/', '/craft4k/engine/craft4k.js', '/craft4k/engine/craft4k.wasm');
+  } finally {
+    await context.close();
+  }
+});
+
+// The files that go with it weren't fetched, so with no connection the next
+// visit would have run the old code in the new page
+await check('a page that comes after its saved copy was shown isn\'t kept with the old files', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 } });
+  try {
+    const p = await context.newPage();
+    await p.goto(`${appsBase}/stars/`);
+    await untilCached(p, '/stars/', '/stars/stars.js');
+    let sent;
+    const came = new Promise(resolve => { sent = resolve; });
+    await context.route(/\/stars\/$/, async route => {
+      const res = await route.fetch(), body = (await res.text()).replace('<body', '<body data-late');
+      await new Promise(r => setTimeout(r, 4000));
+      // a new version has a tag of its own
+      await route.fulfill({ response: res, headers: { ...res.headers(), etag: '"late"' }, body }).catch(() => {});
+      sent();
+    });
+    await p.goto(`${appsBase}/stars/`);
+    if (await p.locator('body[data-late]').count()) throw new Error('the page waited for the slow answer');
+    await came;
+    await p.waitForTimeout(1000);
+    if (await p.evaluate(async () => (await (await caches.match('/stars/')).text()).includes('data-late'))) throw new Error('the late page was kept, with the old files');
   } finally {
     await context.close();
   }
@@ -6031,6 +6291,180 @@ await check('pinball plays to game over, saves initials to the high scores and s
   await app.locator('#scoreList td', { hasText: 'BAA' }).waitFor();
   const stats = await frame().evaluate(() => JSON.parse(localStorage.getItem('frunk.pinball.stats')));
   if (!(stats?.games >= 1)) throw new Error(`no games counted: ${JSON.stringify(stats)}`);
+});
+
+await check('a button that asks for a second tap asks again the next time', async () => {
+  await openFromHub(/^Pinball$/);
+  const app = appFrame();
+  await app.locator('#play').first().click();
+  for (const time of ['first', 'second']) {
+    await app.locator('#pauseBtn').click();
+    const button = app.locator('#restartBtn');
+    const before = await button.textContent();
+    await button.click();
+    if (before !== 'New game' || await button.textContent() !== 'Sure?' || !(await button.isVisible())) throw new Error(`the ${time} time it says "${before}", and one tap ${await button.isVisible() ? 'asks' : 'ends the game'}`);
+    await button.click();
+    await app.locator('#pause').waitFor({ state: 'hidden' });
+  }
+});
+
+await check('any player\'s controller moves through an app\'s own screens, not only the first', async () => {
+  // an app for each helper: padmenu.js has the lists of games, gamepage.js the start screens
+  for (const [name, path, button] of [[/Retro Console/, '/retro/', '#free .game'], [/^Billiards$/, '/billiards/', '#play']]) {
+    await openFromHub(name);
+    await appFrame().locator(button).first().waitFor();
+    const [one, two] = await page.frames().find(f => f.url().includes(path)).evaluate(async () => {
+      const pads = [1, 2].map(n => ({ id: `Phone gamepad ${n} (frunk.store) (STANDARD GAMEPAD)`, index: n - 1, mapping: 'standard', connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }));
+      navigator.getGamepads = () => pads;
+      const down = async player => {
+        Object.assign(pads[player].buttons[13], { pressed: true, value: 1 });
+        if (!player) dispatchEvent(new Event('gamepadconnected'));
+        await new Promise(r => setTimeout(r, 200));
+        Object.assign(pads[player].buttons[13], { pressed: false, value: 0 });
+        await new Promise(r => setTimeout(r, 200));
+        return (document.querySelector('.padlit') || document.activeElement).textContent.trim().slice(0, 40);
+      };
+      return [await down(0), await down(1)];
+    });
+    if (!one || one === two) throw new Error(`${path}: player 1 lit "${one}", player 2's press left it on "${two}"`);
+  }
+});
+
+await check('a controller the car lists twice is one player, with A and B where it has them', async () => {
+  const COPY = 'Tesla Virtual Gamepad', BY_CHROME = 'STANDARD GAMEPAD Vendor';
+  // the controllers as the car lists them, how many a game may see, and whether A is on button 1
+  const cars = [
+    [['8BitDo Zero 2 gamepad (Vendor: 2dc8 Product: 3230)', COPY], 2, true],
+    [['Microsoft Controller (Vendor: 045e Product: 0b12)', COPY], 2, false],
+    [[`Microsoft Controller (${BY_CHROME}: 045e Product: 0b12)`, COPY], 1, false],
+    [[`Pro Controller (${BY_CHROME}: 057e Product: 2009)`, COPY], 1, true],
+  ];
+  for (const [ids, seen, right] of cars) {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+      await context.addInitScript(([ids, copy]) => {
+        const pads = ids.map((id, index) => ({ id, index, mapping: id === copy || id.includes('STANDARD GAMEPAD') ? 'standard' : '', connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: [] }));
+        navigator.getGamepads = () => [...pads, null, null];
+      }, [ids, COPY]);
+      const p = await context.newPage();
+      await p.goto(`${appsBase}/breakout/`);
+      const got = await p.evaluate(() => {
+        const pads = navigator.getGamepads().filter(Boolean);
+        return { seen: pads.length, right: window.__frunkPad.swapped(pads.at(-1)), last: pads.at(-1).id };
+      });
+      if (got.seen !== seen || got.right !== right || got.last !== COPY) throw new Error(`${ids[0]}: ${JSON.stringify(got)}`);
+    } finally {
+      await context.close();
+    }
+  }
+});
+
+// The hub with one phone in it, whose buttons go to the open app as padlink.js
+// passes them on: window.phone(buttons, ms). Anything evaluated in the app's own
+// frame counts as a touch there, which would hide what Chrome refuses before one.
+async function hubWithPhone(fn, onReady) {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    await context.addInitScript(onReady => {
+      try { localStorage.setItem('frunk.member', JSON.stringify({ pass: 'e2e', tier: 'full', kind: 'card', at: Date.now() })); } catch {}
+      if (window.parent !== window) return;
+      window.phone = async (b, ms = 150) => {
+        const app = document.getElementById('frame');
+        const send = b => app.contentWindow.postMessage({ frunk: 'pad', pads: [{ b, a: [0, 0, 0, 0], lt: 0, rt: 0 }, null, null, null] }, new URL(app.src).origin);
+        send(b);
+        await new Promise(r => setTimeout(r, ms));
+        send(0);
+        await new Promise(r => setTimeout(r, 200));
+      };
+      addEventListener('message', async e => { if (e.data?.frunk === 'pad-ready' && onReady) { await window.phone(1); window.early = true; } });
+    }, onReady);
+    await fn(await context.newPage(), context);
+  } finally {
+    await context.close();
+  }
+}
+
+await check('a controller works in an app opened by a tap, with no touch in the app itself', async () => {
+  await hubWithPhone(async p => {
+    const open = async (id, module) => {
+      await p.goto(base + '/');
+      const here = p.waitForResponse(r => r.url().includes(module));
+      await p.locator(`#grid .card[data-app="${id}"]`).first().tap();
+      await here;
+      await p.waitForSelector('#loading', { state: 'hidden' });
+      await p.waitForTimeout(1000);
+      return p.frames().find(f => f.url().includes(`/${id}/`));
+    };
+    const retro = await open('retro', '/_shared/padmenu.js');
+    await p.evaluate(async () => { await window.phone(1 << 13); await window.phone(1 << 13); });
+    const lit = await retro.evaluate(() => [...document.querySelectorAll('.game')].indexOf(document.activeElement));
+    if (lit < 1) throw new Error(`Retro Console: two presses down ${lit ? 'lit nothing' : 'left the first game lit'}`);
+    // Bomb Arena: the first press joins and lights Start, the second starts
+    const arena = await open('bombarena', '/bombarena/app.js');
+    await p.evaluate(async () => { await window.phone(1); await window.phone(1); });
+    if (!await arena.evaluate(() => window.bombarena.game)) throw new Error('Bomb Arena: a phone couldn\'t press Start');
+  });
+});
+
+await check('a controller pressed while a page still loads works in it', async () => {
+  // Chrome tells of a controller once, at its first press in a page. Here that
+  // press comes, and is let go, before the page's own script is even there.
+  await hubWithPhone(async (p, context) => {
+    for (const [app, script, ready, works] of [
+      ['billiards', '_shared/gamepage.js', '#play', () => document.querySelector('.padlit')],
+      ['fractal', 'fractal/main.js', '#info:text("zoom")', () => +document.getElementById('info').textContent.match(/zoom ([\d.]+)/)?.[1] > 1.1],
+    ]) {
+      const held = route => p.waitForFunction(() => window.early).then(() => route.continue());
+      await p.route(`**/${script}`, held);
+      await p.goto(`${base}/app/${app}`);
+      const frame = () => p.frames().find(f => f.url().includes(`/${app}/`));
+      await p.frameLocator('#frame').locator(ready).waitFor();
+      // A zooms the fractal in; on a start screen D-pad down moves
+      await p.evaluate(b => window.phone(b, 500), app === 'fractal' ? 1 : 1 << 13);
+      await frame().waitForFunction(works, null, { timeout: 3000 }).catch(() => { throw new Error(`${app} never looks at the controller again`); });
+      await p.unroute(`**/${script}`, held);
+    }
+    // the hub itself, with a real controller that Chrome told of before hub.js came
+    await context.addInitScript(() => {
+      window.pad = { id: 'pad', index: 0, mapping: 'standard', connected: true, timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+      navigator.getGamepads = () => [window.pad];
+    });
+    await p.goto(base + '/');
+    await p.waitForSelector('#grid .card');
+    await p.evaluate(() => { window.pad.buttons[13] = { pressed: true, value: 1 }; });
+    await p.waitForFunction(() => document.activeElement.closest('main'), null, { timeout: 3000 }).catch(() => { throw new Error('the hub never looks at the controller again'); });
+  }, true);
+});
+
+await check('a sideways swipe along an open app\'s bar doesn\'t close it', async () => {
+  await openFromHub(/^Pinball$/);
+  await appFrame().locator('#play').waitFor();
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await touch('touchStart', { x: 200, y: 24 });
+  for (let i = 1; i <= 14; i++) { await touch('touchMove', { x: 200 + 32 * i, y: 24 }); await page.waitForTimeout(12); }
+  await touch('touchEnd');
+  await page.waitForTimeout(1000);
+  await cdp.detach();
+  if (await page.locator('#runner').isHidden()) throw new Error('it went a page back, to the hub');
+});
+
+await check('apps get their data in Safari on iOS 15, which has no AbortSignal.timeout', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: 'block' });
+  try {
+    await context.addInitScript(() => { delete AbortSignal.timeout; delete AbortSignal.any; });
+    // A request with a time limit fails there before it's sent. The puzzle's script runs
+    // before the one that adds the function, the other two after it.
+    await Promise.all([['chess', '**/api/puzzle/daily'], ['stars', '**/stars/sky.json'], ['pitstop', '**/api/places?**']].map(async ([app, data]) => {
+      const p = await context.newPage();
+      await p.addInitScript(() => { try { localStorage.setItem('frunk.place', JSON.stringify({ lat: 38.573, lon: -109.55, name: 'Moab', tz: 'America/Denver' })); } catch {} });
+      const asked = p.waitForRequest(data, { timeout: 15000 }).catch(() => { throw new Error(`${app} never asked for its data`); });
+      await p.goto(`${appsBase}/${app}/`);
+      await asked;
+    }));
+  } finally {
+    await context.close();
+  }
 });
 
 await check('pinball plays offline after one visit', async () => {

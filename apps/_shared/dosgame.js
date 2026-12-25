@@ -33,13 +33,15 @@
 // seed: files written into the save overlay the first time ({ 'DIR/FILE':
 // Uint8Array }), such as a sound setup the game would otherwise ask for.
 // pcSpeaker: true for a game whose only sound is the PC speaker.
+// quick: keys let go after 30 ms instead, for a game whose menu takes the key
+// that opened it, if it's still down, as another press.
 //
 // The page needs: #start with #play (and #kept, #status), #loading with
 // #loadTitle #loadText #loadBar, #failed with #failedText #failedOk, #player
 // with #title #wait #inputBtn #menuBtn #keysBtn #smoothBtn #soundBtn #quitBtn,
 // #screen > #canvas, #touch (buttons with data-key="name name"), #kbd.
 
-import { fetchBlock, padMenu, reason, secondTap } from './gamepage.js';
+import { fetchBlock, loadSaves, padMenu, reason, secondTap } from './gamepage.js';
 import { inputSwap } from './inputswap.js';
 
 export function dosGame(G) {
@@ -309,22 +311,20 @@ function showSmooth() {
 }
 $('smoothBtn').onclick = () => { settings.set('smooth', !smooth()); showSmooth(); };
 
-// What the game wrote (settings, saved games) goes back to IndexedDB
-let syncing = false, syncAgain = false;
+// What the game wrote (settings, saved games) goes back to IndexedDB. A write
+// takes the files as they were when it began, so a call made during one waits
+// for another after it: that one has the game saved just before leaving
+let syncing = null, syncNext = null;
 function syncfs() {
-  return new Promise(resolve => {
-    if (!FS) return resolve();
-    if (syncing) { syncAgain = true; return resolve(); }
-    syncing = true;
-    try {
-      FS.syncfs(false, err => {
-        if (err) console.warn('saving failed', err);
-        syncing = false;
-        if (syncAgain) { syncAgain = false; syncfs(); }
-        resolve();
-      });
-    } catch { syncing = false; resolve(); }
-  });
+  if (!FS) return Promise.resolve();
+  if (syncing) return syncNext ||= syncing.then(() => { syncNext = null; return syncfs(); });
+  syncing = new Promise(resolve => {
+    FS.syncfs(false, err => {
+      if (err) console.warn('saving failed', err);
+      resolve();
+    });
+  }).catch(() => {}).then(() => { syncing = null; });
+  return syncing;
 }
 setInterval(() => { if (running && !document.hidden) syncfs(); }, 10000);
 
@@ -397,8 +397,7 @@ async function start() {
       Mod.FS.mkdirTree(SAVES);
       Mod.FS.mount(Mod.IDBFS, {}, SAVES);
       Mod.addRunDependency('saves');
-      Mod.FS.syncfs(true, err => {
-        if (err) console.warn('loading saves failed', err);
+      loadSaves(Mod.FS, SAVES).then(() => {
         Mod.FS.mkdirTree(`${SAVES}/${G.id}`);
         for (const d of G.dirs || []) Mod.FS.mkdirTree(`${SAVES}/${G.id}/${d}`);
         // the first time: the files the game would otherwise ask for
@@ -432,7 +431,7 @@ async function start() {
 window.dosStats = () => ({
   game: G.id, started, running, ...stats, inMemory: mem.size, heapMB: memory ? Math.round(memory.buffer.byteLength / 1e6) : 0,
   frames: running ? M._web_frames() : 0, cycles: running ? M._web_cycles() : 0,
-  canvas: `${$('canvas').width}x${$('canvas').height}`, held: [...heldKeys.keys()], padMode: input.mode === 'pad', touch: !$('touch').hidden,
+  canvas: `${$('canvas').width}x${$('canvas').height}`, held: [...heldKeys.keys()].filter(name => heldKeys.get(name).down), padMode: input.mode === 'pad', touch: !$('touch').hidden,
   audio: contexts.map(c => `${c.state} ${c.sampleRate}`),
 });
 window.dosLog = log;
@@ -458,41 +457,55 @@ function key(name, down) {
 // Keys held down by the page, each counted by the sources holding it (a
 // controller button and an on-screen button may hold the same key); a key
 // is let go no sooner than two of DOSBox's frames (and 70 ms) after it went
-// down, so the game sees it
-const heldKeys = new Map();       // name -> { since, frame, holders, release, again }
-function keyDown(name, again = 0) {
-  const k = heldKeys.get(name);
-  if (k) {
-    k.holders++;
-    if (k.release) { k.release = false; k.again++; }
-    return;
-  }
-  key(name, true);
-  heldKeys.set(name, { since: performance.now(), frame: running ? M._web_frames() : 0, holders: 1, release: false, again });
+// down, so the game sees it. A key pressed again before that goes up first,
+// long enough for the game to see that too (or quick presses of a fire button
+// would be one long one), and only a few such presses wait their turn, so
+// they stop soon after the player does. The page's own taps (typing, runs of
+// keys) all count, and the game reads those as they go down: no wait between.
+const heldKeys = new Map();       // name -> { down, since, frame, holders, again, tapped }
+function setKey(name, k, down) {
+  key(name, down);
+  Object.assign(k, { down, since: performance.now(), frame: running ? M._web_frames() : 0 });
+}
+function keyDown(name, tap = false) {
+  let k = heldKeys.get(name);
+  if (!k) heldKeys.set(name, k = { holders: 0, again: 0 });
+  else if (k.holders) { k.holders++; return; }
+  k.holders++;
+  if (k.down == null || (tap && !k.down)) setKey(name, k, true);
+  else { k.again = tap ? k.again + 1 : Math.min(k.again + 1, 2); k.tapped = tap; }
 }
 function keyUp(name) {
   const k = heldKeys.get(name);
-  if (!k) return;
-  k.holders = Math.max(0, k.holders - 1);
-  if (!k.holders) k.release = true;
+  if (k) k.holders = Math.max(0, k.holders - 1);
 }
-const tapKey = name => { keyDown(name); keyUp(name); };
+const tapKey = name => { keyDown(name, true); keyUp(name); };
 const keysDown = names => { for (const n of names) keyDown(n); };
 const keysUp = names => { for (const n of names) keyUp(n); };
 
 // a key is let go once the game has drawn 2 frames since, or after 200 ms on a
-// still picture: under DOSBox's 500 ms key repeat and the ~300 ms some games
-// (Blake Stone's menus) count as a second press
-const seen = h => performance.now() - h.since >= 70 && (!running || M._web_frames() - h.frame >= 2 || performance.now() - h.since >= 200);
+// still picture (sooner with another press waiting): under DOSBox's 500 ms key
+// repeat and the ~300 ms some games (Blake Stone's menus) count as a second press
+const quick = new Set(G.quick);
+const passed = (k, least, frames, most) => {
+  const ms = performance.now() - k.since;
+  return ms >= least && (!running || M._web_frames() - k.frame >= frames || ms >= most);
+};
+const downSeen = (name, k) => quick.has(name) ? passed(k, 30, 0, 30) : passed(k, 70, 2, k.again ? 100 : 200);
+const upSeen = k => passed(k, 35, 1, 100);
 function releaseDue() {
   for (const [name, k] of heldKeys) {
-    if (!k.release || !seen(k)) continue;
-    key(name, false);
-    heldKeys.delete(name);
-    // pressed again while still held: pressed twice
-    if (k.again) { keyDown(name, k.again - 1); keyUp(name); }
+    if (k.down && (!k.holders || k.again) && downSeen(name, k)) setKey(name, k, false);
+    if (k.down) continue;
+    if (k.again) { if (k.tapped || upSeen(k)) { k.again--; setKey(name, k, true); } }
+    else if (upSeen(k)) { if (k.holders) setKey(name, k, true); else heldKeys.delete(name); }
   }
 }
+// DOSBox lets go of every key when the page loses the focus (to a tap on the
+// hub's own bar, say), so one that's still held goes down again
+addEventListener('blur', () => {
+  for (const k of heldKeys.values()) if (k.down) Object.assign(k, { down: false, since: performance.now() });
+});
 
 // ---------- on-screen buttons ----------
 
@@ -505,11 +518,13 @@ const input = inputSwap({
   id: G.id, button: $('inputBtn'), start: touchFirst ? 'touch' : 'pad',
   apply: mode => { $('touch').hidden = mode === 'pad'; },
 });
+const letGo = [];   // for each button: every finger off it
 for (const b of $('touch').querySelectorAll('button')) {
   const names = b.dataset.key.split(/\s+/).filter(Boolean);
-  let down = false;
-  const press = e => { e.preventDefault(); if (down) return; down = true; b.setPointerCapture?.(e.pointerId); b.classList.add('held'); keysDown(names); };
-  const lift = e => { e.preventDefault(); if (!down) return; down = false; b.classList.remove('held'); keysUp(names); };
+  const fingers = new Set();   // down until the last one lifts
+  const press = e => { e.preventDefault(); fingers.add(e.pointerId); b.setPointerCapture?.(e.pointerId); if (fingers.size > 1) return; b.classList.add('held'); keysDown(names); };
+  const lift = e => { e.preventDefault(); if (!fingers.delete(e.pointerId) || fingers.size) return; b.classList.remove('held'); keysUp(names); };
+  letGo.push(() => { if (!fingers.size) return; fingers.clear(); b.classList.remove('held'); keysUp(names); });
   b.addEventListener('pointerdown', press);
   b.addEventListener('pointerup', lift);
   b.addEventListener('pointercancel', lift);
@@ -579,29 +594,27 @@ function padLet(what) {
   keysUp(names);
 }
 const keysOf = v => typeof v === 'function' ? v() : v;
+// Whether a stick is pushed past the mark; once it is, it counts until it's
+// back a little further, so one resting at the mark doesn't tap its key over and over
+const past = (what, v, mark) => v > (padHeld.has(what) ? mark - 0.1 : mark);
 
 function pad() {
   const s = readPads();
   if (s.held.size || s.lx || s.ly || s.rx || s.ry || s.lt > 0.3 || s.rt > 0.3) input.auto('pad');
 
   // the left stick and the D-pad hold the arrow keys
-  const want = new Set();
-  if (s.ly < -0.4 || s.held.has('up')) want.add('up');
-  if (s.ly > 0.4 || s.held.has('down')) want.add('down');
-  if (s.lx < -0.4 || s.held.has('left')) want.add('left');
-  if (s.lx > 0.4 || s.held.has('right')) want.add('right');
-  for (const d of ['up', 'down', 'left', 'right']) {
-    if (want.has(d)) padHold(`axis:${d}`, [AXES[d]].flat());
+  for (const [d, v] of [['up', -s.ly], ['down', s.ly], ['left', -s.lx], ['right', s.lx]]) {
+    if (s.held.has(d) || past(`axis:${d}`, v, 0.4)) padHold(`axis:${d}`, [AXES[d]].flat());
     else padLet(`axis:${d}`);
   }
   // the right stick, where a game uses it
   if (G.pad.rx) {
-    if (s.rx < -0.5) padHold('rx-', G.pad.rx[0]); else padLet('rx-');
-    if (s.rx > 0.5) padHold('rx+', G.pad.rx[1]); else padLet('rx+');
+    if (past('rx-', -s.rx, 0.5)) padHold('rx-', G.pad.rx[0]); else padLet('rx-');
+    if (past('rx+', s.rx, 0.5)) padHold('rx+', G.pad.rx[1]); else padLet('rx+');
   }
   if (G.pad.ry) {
-    if (s.ry < -0.5) padHold('ry-', G.pad.ry[0]); else padLet('ry-');
-    if (s.ry > 0.5) padHold('ry+', G.pad.ry[1]); else padLet('ry+');
+    if (past('ry-', -s.ry, 0.5)) padHold('ry-', G.pad.ry[0]); else padLet('ry-');
+    if (past('ry+', s.ry, 0.5)) padHold('ry+', G.pad.ry[1]); else padLet('ry+');
   }
   // the triggers
   for (const [t, v] of [['lt', s.lt], ['rt', s.rt]]) {
@@ -653,11 +666,10 @@ const until = test => new Promise(resolve => { const check = () => test() ? reso
 function press(names, shift = false) {
   typing = typing.then(async () => {
     for (const name of names) {
-      if (shift) keyDown('lshift');
-      keyDown(name);
-      keyUp(name);
-      await until(() => !heldKeys.has(name));
-      if (shift) { keyUp('lshift'); await until(() => !heldKeys.has('lshift')); }
+      if (shift) keyDown('lshift', true);
+      tapKey(name);
+      await until(() => !heldKeys.get(name)?.down);
+      if (shift) { keyUp('lshift'); await until(() => !heldKeys.get('lshift')?.down); }
     }
   });
 }
@@ -738,6 +750,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // nothing stays pressed
     for (const what of [...padHeld.keys()]) padLet(what);
+    for (const up of letGo) up();
     syncfs();
     for (const c of contexts) c.suspend();
     // the game stops until the page is back

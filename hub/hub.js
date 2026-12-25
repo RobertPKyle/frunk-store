@@ -29,9 +29,7 @@ let pushedHistory = false; // true when the open app added a history entry
 // when it loads. Closing it then posts { frunk: 'close' } and waits up to a
 // second for { frunk: 'closed' } before unloading it, so it can save first.
 let saveOnClose = false;
-let opened = 0;            // counts openApp calls, so a late unload can't hit a newer app
 let leaving = false;       // the Apps button went back; the page hasn't heard yet
-let keysToApp = false;     // opened from the keyboard: the app gets the keys once it loads
 
 const store = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem('hub.' + key)) ?? fallback; } catch { return fallback; } },
@@ -175,7 +173,7 @@ function renderMember() {
   memberBtn.querySelector('b').hidden = !name;
   memberBtn.querySelector('b').textContent = name ?? '';
 }
-for (const b of [memberBtn, document.getElementById('memberFoot')]) b.addEventListener('click', e => launch('member', e.detail === 0));
+for (const b of [memberBtn, document.getElementById('memberFoot')]) b.addEventListener('click', () => launch('member'));
 
 const OUT ='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>';
 // A partner with "hideLangs" isn't shown in those languages: HoodFellas,
@@ -232,7 +230,7 @@ function renderFeatured() {
         el('span', { class: 'slide-name' }, appName(app)),
         el('span', { class: 'slide-tagline' }, appTagline(app))),
       play);
-    slide.addEventListener('click', e => launch(app.id, e.detail === 0));   // no clicks counted: a key or the controller
+    slide.addEventListener('click', () => launch(app.id));
     return slide;
   }));
   featuredDots.replaceChildren(...picks.map(() => el('span')));
@@ -355,7 +353,7 @@ function appCard(app) {
       ...app.tags.filter(tag => CARD_TAGS.includes(tag)).map(tag => el('span', { class: 'tag' }, tagName(tag)))),
   );
   // a partner's card opens its page itself, being a link
-  card.addEventListener('click', e => app.url ? openedPartner(app.id) : launch(app.id, e.detail === 0));   // no clicks counted: a key or the controller
+  card.addEventListener('click', () => app.url ? openedPartner(app.id) : launch(app.id));
   // The star sits beside the card, not in it: a button inside a button (or
   // a link) isn't allowed, and a tap on it mustn't open the app
   const fav = favorites().includes(app.id);
@@ -508,7 +506,7 @@ document.addEventListener('visibilitychange', () => stayAwake(awake));
 
 // A tap on an app. Someone who used full screen last time gets it again:
 // it can only be asked for during a tap, so this is the first chance.
-function launch(id, byKey = false) {
+function launch(id) {
   if (!runner.hidden) return;   // a held Enter repeats its click
   const partner = partnerApps().find(p => p.id === id);
   if (partner) {
@@ -516,7 +514,6 @@ function launch(id, byKey = false) {
     openedPartner(id);
     return;
   }
-  keysToApp = byKey;
   if (store.get('fullscreen', false) && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
   openApp(id, { push: true });
 }
@@ -525,16 +522,28 @@ function launch(id, byKey = false) {
 // Navigating a single frame from app to app (or to about:blank) adds entries
 // to the browser history, and then the Apps button's history.back() only
 // moved the frame back a page instead of closing the app.
+let saving = null;         // the frame of an app that was closed and is still saving
 function freshFrame(app) {
   const next = frame.cloneNode(false);
   next.removeAttribute('src');
   next.addEventListener('load', () => {
+    if (next !== frame) return;   // closed meanwhile, and only saving
     try { if (next.contentWindow.location.href === 'about:blank') return; } catch {}   // the app's origin can't be read
     loading.hidden = true;
-    if (keysToApp) next.focus();
+    // The keys go to the app. A controller needs this too: Chrome lets a page in
+    // a frame move the focus, as the lists of games do, only when the frame has
+    // it or has been touched.
+    if (!padSheetOpen()) next.focus();
     if (app && !lockChip(app).length) padAppShown(app);   // not over the app's membership screen
   });
-  frame.replaceWith(next);
+  if (frame === saving) {
+    // another app opened meanwhile: this one finishes its save out of sight
+    frame.removeAttribute('id');
+    frame.style.display = 'none';
+    frame.before(next);
+  } else {
+    frame.replaceWith(next);
+  }
   frame = next;
 }
 
@@ -571,7 +580,6 @@ function openApp(id, { push }) {
   loading.querySelector('.splash-name').textContent = appName(app);
   loading.querySelector('.splash-tagline').textContent = appTagline(app);
   loading.hidden = false;
-  opened++;
   saveOnClose = false;
   if (!app.unlisted) remember(id);
   stayAwake(app.tags.includes('Game'));
@@ -592,15 +600,15 @@ function closeApp() {
   stayAwake(false);
   renderRecent();
   // unload the app so it stops using CPU and memory
-  const unload = () => freshFrame();
-  if (!saveOnClose) return unload();
+  if (!saveOnClose) return freshFrame();
   saveOnClose = false;
-  const which = opened, app = frame.contentWindow;
+  const closing = saving = frame, app = frame.contentWindow;
   const done = e => {
     if (e && (e.source !== app || e.data?.frunk !== 'closed')) return;
     removeEventListener('message', done);
     clearTimeout(timer);
-    if (which === opened) unload();
+    if (saving === closing) saving = null;
+    if (frame === closing) freshFrame(); else closing.remove();
   };
   const timer = setTimeout(done, 1000);
   addEventListener('message', done);
@@ -734,8 +742,8 @@ function move(dir) {
 
 // What the controllers hold down, all of them together, so any player can
 // pick. The car lists a controller twice, raw and as a "Tesla Virtual Gamepad"
-// with the standard layout: the standard ones are read when there are any. A
-// and B are swapped from the usual numbering there, so either face button opens.
+// with the standard layout: the standard ones are read when there are any.
+// Controllers have A and B in different places, so either face button opens.
 function readPads() {
   const all = [...navigator.getGamepads()].filter(Boolean);
   const std = all.filter(p => p.mapping === 'standard');
@@ -746,7 +754,7 @@ function readPads() {
     const on = i => std.length > 0 && down(i);
     out.dir ??= on(12) || y < -DEAD ? 'up' : on(13) || y > DEAD ? 'down' : on(14) || x < -DEAD ? 'left' : on(15) || x > DEAD ? 'right' : null;
     out.a ||= down(0) || down(1);
-    // X or Y stars the card in focus; either, as the car may swap them as it does A and B
+    // X or Y stars the card in focus; either, as their places differ as well
     out.star ||= down(2) || down(3);
     out.side ||= on(5) - on(4);
     // these two and nothing else, as some games use them along with others
@@ -818,13 +826,16 @@ function pollPads() {
   padY = star;
 }
 
-// Chrome tells of a controller once a button on it is pressed
+// Chrome tells of a controller once a button on it is pressed, and only once:
+// one pressed while this page was loading has been told of already
 let padsSeen = false;
-addEventListener('gamepadconnected', () => {
+function startPads() {
   if (padsSeen) return;
   padsSeen = true;
-  pollPads();
-});
+  requestAnimationFrame(pollPads);
+}
+addEventListener('gamepadconnected', startPads);
+if ([...(navigator.getGamepads?.() ?? [])].some(Boolean)) startPads();
 
 document.addEventListener('keydown', e => {
   const dir = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[e.key];

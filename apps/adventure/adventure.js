@@ -25,6 +25,7 @@
 // ScummVM can't be restarted within a page, so leaving a game reloads it.
 
 import { mbOf, wasmProgress } from '../_shared/engine.js';
+import { UNREAD, guardSaves } from '../_shared/gamepage.js';
 import { padMenu } from '../_shared/padmenu.js';
 import { phonePanel } from '../_shared/phone.js';
 import { cleanName, isZip, unzipAll } from '../_shared/roms.js';
@@ -159,11 +160,15 @@ function tidy(files) {
   return files;
 }
 
+// Small games can be added within one millisecond: each gets a time of its own
+let lastId = 0;
+const newId = () => `g:${lastId = Math.max(Date.now(), lastId + 1)}`;
+
 async function saveFiles(title, files) {
   files = tidy(files);
   const size = files.reduce((n, f) => n + f.data.length, 0);
   if (!files.length || size > MAX_GAME) return null;
-  await putGame({ id: `g:${Date.now()}`, title, size, added: Date.now(), files });
+  await putGame({ id: newId(), title, size, added: Date.now(), files });
   return title;
 }
 
@@ -198,8 +203,9 @@ async function addFiles(files) {
   const skipped = [];
   for (const file of files) {
     try {
+      const loose = pending.length;
       const title = await addFile(file.name, new Uint8Array(await file.arrayBuffer()));
-      if (title && !pending.length) added++;
+      if (title && pending.length === loose) added++;   // a zip: a game of its own
       if (!title) skipped.push(file.name);
     } catch { skipped.push(file.name); }
   }
@@ -226,7 +232,9 @@ const phone = phonePanel({
   save: addFile,
   onSaved: renderMine,
   onClose: async () => {
+    const files = pending.length;
     if (await finishPending().catch(() => null)) status('Added a game from your phone. ScummVM names it when it starts.');
+    else if (files) status('The game from your phone couldn\'t be saved: this screen\'s storage may be full.');
     renderMine();
   },
   notPlayable: () => 'not a game folder this can read',
@@ -358,9 +366,12 @@ let started = false;      // ScummVM recognised the game and started it
 let leaving = false;
 const log = [];           // ScummVM's last lines, for errors
 
+// Writes ScummVM's files back to IndexedDB. That also deletes there what
+// isn't in its memory, so not before a game has started: until then its
+// saved games may still be on their way in.
 function sync() {
   return new Promise(resolve => {
-    if (!engine?.FS) return resolve();
+    if (!engine?.FS || !started) return resolve();
     try { engine.FS.syncfs(false, () => resolve()); } catch { resolve(); }
   });
 }
@@ -450,6 +461,7 @@ async function boot(entry, game, resume) {
     }),
     preRun: [() => {
       const FS = engine.FS;
+      guardSaves(FS, () => hint(UNREAD, 8000));
       for (const f of game.files) {
         const path = `${dir}/${f.path}`;
         FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
@@ -483,7 +495,7 @@ async function play(entry, btn, resume) {
   btn?.classList.add('busy');
   // Made inside the tap, so the browser lets it play
   try { audio = new AudioContext(); } catch { audio = null; }
-  if (audio && !settings.get('sound', true)) audio.suspend();
+  if (audio) holdSound(audio);
   try {
     loading(entry.title, 'Loading…', 0);
     const stored = await getGame(entry.id).catch(() => null);
@@ -510,6 +522,14 @@ async function play(entry, btn, resume) {
 }
 
 // ---------- sound ----------
+
+// As a game starts, SDL resumes a sound context that it finds suspended. This
+// one stays suspended while the sound is off or the page is out of sight.
+function holdSound(context) {
+  const resume = context.resume;
+  context.resume = () => (settings.get('sound', true) && !document.hidden && !leaving ? resume.call(context) : Promise.resolve());
+  if (!settings.get('sound', true)) context.suspend();
+}
 
 function showSound() {
   const on = settings.get('sound', true);
@@ -700,16 +720,17 @@ function readPads() {
       : [[0, 'click'], [1, 'right'], [4, 'skip'], [3, 'period'], [11, 'menu'], [10, 'gamemenu']];
     for (const [i, b] of map) if (on(i)) s.held.add(b);
   }
-  if (standard.length) {
+  if (s.held.has('up')) s.y -= 1;
+  if (s.held.has('down')) s.y += 1;
+  if (s.held.has('left')) s.x -= 1;
+  if (s.held.has('right-d')) s.x += 1;
+  // a D-pad may show up only in the raw copy; what both report counts once
+  if (standard.length && !s.x && !s.y) {
     for (const p of pads.filter(q => q.mapping !== 'standard')) {
       if (Math.abs(p.axes[0] || 0) > 0.5) s.x += Math.sign(p.axes[0]);
       if (Math.abs(p.axes[1] || 0) > 0.5) s.y += Math.sign(p.axes[1]);
     }
   }
-  if (s.held.has('up')) s.y -= 1;
-  if (s.held.has('down')) s.y += 1;
-  if (s.held.has('left')) s.x -= 1;
-  if (s.held.has('right-d')) s.x += 1;
   return s;
 }
 
@@ -749,7 +770,10 @@ function padLoop() {
   }
   padHeld = s.held;
 }
-addEventListener('gamepadconnected', () => { if (!padRaf) padRaf = requestAnimationFrame(padLoop); });
+const startPads = () => { padRaf ||= requestAnimationFrame(padLoop); };
+addEventListener('gamepadconnected', startPads);
+// one pressed while this page was loading has been told of already
+if ([...(navigator.getGamepads?.() || [])].some(Boolean)) startPads();
 
 // ---------- screen ----------
 

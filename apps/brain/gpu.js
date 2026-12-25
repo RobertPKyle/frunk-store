@@ -55,11 +55,16 @@ void main() {
 }`;
 
 // A drawer for the canvas, or null without WebGL2. The test always draws
-// at WIDTH x HEIGHT; the share card asks for a bigger picture.
-export function setup(canvas, width = WIDTH, height = HEIGHT) {
+// at WIDTH x HEIGHT; the share card asks for a bigger picture, and starts at
+// the frame it wants.
+export function setup(canvas, width = WIDTH, height = HEIGHT, first = 0) {
   canvas.width = width; canvas.height = height;
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   if (!gl) return null;
+  // Chrome gives the canvas a new context after a graphics reset only if asked
+  // to here. This drawer still counts as lost then: its program went with the old one.
+  let lost = false;
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; }, { once: true });
   const prog = gl.createProgram();
   for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
     const sh = gl.createShader(type);
@@ -80,14 +85,14 @@ export function setup(canvas, width = WIDTH, height = HEIGHT) {
   gl.uniform1f(gl.getUniformLocation(prog, 'aspect'), width / height);
   const tLoc = gl.getUniformLocation(prog, 't');
   const pixel = new Uint8Array(4);
-  let frames = 0;
+  let frames = first;
   return {
     // draws n frames and waits for the GPU to finish them
     draw(n) {
       for (let i = 0; i < n; i++) { gl.uniform1f(tLoc, frames++ * 0.03); gl.drawArrays(gl.TRIANGLES, 0, 3); }
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     },
-    lost: () => gl.isContextLost(),
+    lost: () => lost || gl.isContextLost(),
   };
 }
 

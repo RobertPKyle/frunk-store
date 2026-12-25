@@ -32,8 +32,9 @@ const TITLES = [[3, 'Novice Trainer'], [7, 'Pokémon Trainer'], [10, 'Ace Traine
   [Infinity, 'Pokémon Master']];
 // Forms stay out of the Daily, so it's always a Pokémon's usual look: Mega
 // and regional forms by their first word, and the second and later forms of
-// one Pokémon (Castform's weathers, Giratina's Origin Forme, ...)
-const FORM_PREFIX = /^(Mega|Primal|Alolan|Galarian|Hisuian|Paldean|Heat|Wash|Frost|Fan|Mow|Black|White|Ultra|Dusk Mane|Dawn Wings) |^Ash-/;
+// one Pokémon (Castform's weathers, Giratina's Origin Forme, ...). Three have
+// an unusual form first in the data, so those are named here.
+const FORM_PREFIX = /^(Mega|Primal|Alolan|Galarian|Hisuian|Paldean|Heat|Wash|Frost|Fan|Mow|Black|White|Ultra|Dusk Mane|Dawn Wings) |^Ash-|^(Zacian Crowned Sword|Zamazenta Crowned Shield|Maushold Family of Three)$/;
 const FORM_SUFFIX = / (Form|Forme|Style|Mode|Cloak|Rider|Confined|Unbound|Sword|Shield|Battles|Breed|Family of \w+)$/;
 
 const store = {
@@ -48,14 +49,19 @@ const store = {
 let dex;            // English name -> [gen, type 1, type 2, height m, weight kg]
 let daily;          // the Daily's Pokémon in their fixed order
 let names = null;   // English name -> name in the chosen language (null: English)
-let lookup;         // lower-case name, English or the chosen language -> English name
+let lookup;         // folded name, English or the chosen language -> English name
 let mode = store.get('mode', 'daily') === 'free' ? 'free' : 'daily';
 let game;           // { day (Daily number, 0 in Free play), secret, min, max, guesses: [English names] }
 let shown = [];     // suggestions on screen
 let active = -1;    // suggestion picked with the arrow keys
 let added = false;  // a guess was just made: its row slides in
+let tabDay = 0;     // the Daily number on the tab
 
 const nameOf = key => names?.[key] ?? key;
+// Names are compared without accents, with a plain apostrophe and with ss for ß, so a
+// keyboard that has none of those still finds them. Japanese and Korean letters stay
+// as they are.
+const fold = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/’/g, "'").replace(/ß/g, 'ss').toLowerCase();
 const tries = () => TRIES[game.max - game.min];
 const won = () => game.guesses.at(-1) === game.secret;
 const over = () => won() || game.guesses.length >= tries();
@@ -129,6 +135,9 @@ function streak() {
 
 function recordDaily() {
   const s = store.get('streak', { streak: 0, best: 0, last: 0, wins: 0 });
+  // Driving west over a time zone border just after midnight brings back the day
+  // before. A Daily met again that way must not count twice or end the streak.
+  if (s.last === game.day || s.last === game.day + 1) return;
   if (won()) {
     s.streak = (s.last === game.day - 1 ? s.streak : 0) + 1;
     s.last = game.day;
@@ -159,7 +168,7 @@ function guess(key) {
 function submit() {
   const text = $('guess').value.trim();
   if (!text) return;
-  const key = shown[active]?.key ?? lookup.get(text.toLowerCase()) ?? (shown.length === 1 ? shown[0].key : null);
+  const key = shown[active]?.key ?? lookup.get(fold(text)) ?? (shown.length === 1 ? shown[0].key : null);
   if (key && key in dex) guess(key);
   else $('error').textContent = 'Pokémon not found! Pick one from the list.';
 }
@@ -189,18 +198,18 @@ function filtered(query, p) {
 }
 
 function suggestions(text) {
-  const q = text.trim().toLowerCase();
+  const q = fold(text.trim());
   if (!q) return [];
   const starts = [], words = [];
   for (const key of inGens(game.min, game.max)) {
     if (game.guesses.includes(key)) continue;
-    const name = nameOf(key), lower = name.toLowerCase();
+    const name = nameOf(key), lower = fold(name);
     if (lower.startsWith(q)) starts.push({ key, name, at: 0 });
     else {
       // the start of a later word: "kok" finds Tapu Koko
-      const at = [...lower.matchAll(/[ -]/g)].map(m => m.index + 1).find(i => lower.startsWith(q, i)) ?? -1;
+      const at = [...name.matchAll(/[ -]/g)].map(m => m.index + 1).find(i => fold(name.slice(i)).startsWith(q)) ?? -1;
       if (at > 0) words.push({ key, name, at });
-      else if (names && key.toLowerCase().startsWith(q)) words.push({ key, name, at: -1 });
+      else if (names && fold(key).startsWith(q)) words.push({ key, name, at: -1 });
       else if (filtered(q, dex[key])) words.push({ key, name, at: -1 });
     }
   }
@@ -267,7 +276,8 @@ function render() {
   document.body.className = mode;
   $('dailyTab').setAttribute('aria-selected', String(mode === 'daily'));
   $('freeTab').setAttribute('aria-selected', String(mode === 'free'));
-  $('dailyTab').textContent = `Daily #${dayNumber()}`;
+  tabDay = dayNumber();
+  $('dailyTab').textContent = `Daily #${tabDay}`;
 
   const left = tries() - game.guesses.length;
   $('lede').innerHTML = (game.day ? "Today's secret Pokémon, the same for everyone." : `A secret Pokémon from Gen ${game.min}${game.max > game.min ? '–' + game.max : ''}.`)
@@ -303,7 +313,7 @@ function render() {
     $('resultText').querySelector('b').textContent = nameOf(game.secret);
     $('resultInfo').textContent = describe(dex[game.secret]);
     const s = streak();
-    $('resultStreak').textContent = game.day ? (won() ? `${s.streak} in a row. Title: ${titleFor(s.streak)}` : 'Streak reset. Title: Novice Trainer') : '';
+    $('resultStreak').textContent = game.day ? (s.streak ? `${s.streak} in a row. Title: ${titleFor(s.streak)}` : 'Streak reset. Title: Novice Trainer') : '';
     $('again').hidden = !!game.day;
     const link = new URL('share.html', location.href);
     link.hash = new URLSearchParams({ ...(game.day ? { d: game.day } : { f: `${game.min}-${game.max}` }), g: won() ? game.guesses.length : 'X', of: tries(), m: mosaic() });
@@ -339,23 +349,34 @@ function countdown() {
   $('resultNext').textContent = `Next Pokémon in ${min >= 60 ? Math.floor(min / 60) + ' h ' : ''}${min % 60} min`;
 }
 
-// A new day while the page stays open brings the new Daily
+// A new day while the page stays open brings the new Daily, or in Free play its number
 function tick() {
-  if (game.day && game.day !== dayNumber()) { load(); render(); }
-  else countdown();
+  if ((game.day || tabDay) !== dayNumber()) {
+    if (game.day) load();
+    render();
+  } else countdown();
 }
 
+let asked;   // the language last asked for
 async function setNames(code) {
-  if (code !== 'en') {
-    try { names = await (await fetch(`data/${code}.json`)).json(); } catch { code = 'en'; }
-  }
-  if (code === 'en') names = null;
+  asked = code;
+  // Kept before its names arrive: if they don't, it's English for now and the next visit tries again
   store.set('names', code);
+  let list = null;
+  if (code !== 'en') {
+    list = await fetch(`data/${code}.json`).then(res => res.json()).catch(() => null);
+    if (asked !== code) return;
+  }
+  showNames(list ? code : 'en', list);
+}
+
+function showNames(code, list) {
+  names = list;
   $('names').value = code;
   lookup = new Map();
   for (const key of Object.keys(dex)) {
-    lookup.set(key.toLowerCase(), key);
-    if (names) lookup.set(names[key].toLowerCase(), key);
+    lookup.set(fold(key), key);
+    if (names) lookup.set(fold(names[key]), key);
   }
   $('guess').placeholder = { ja: '秘密のポケモンは？', ko: '포켓몬은?', fr: 'Quel est ce Pokémon ?', de: 'Welches Pokémon ist das?' }[code] ?? "Who's that Pokémon?";
   if (!$('suggest').hidden) showList();
@@ -449,8 +470,9 @@ $('guessForm').hidden = false;
   daily = shuffled(pool, 20261029);
 }
 load();
+showNames('en', null);   // the game can be played while other names are on their way
 const lang = store.get('names', null) ?? (LANGS.find(([code]) => navigator.language.startsWith(code))?.[0] || 'en');
-await setNames(LANGS.some(([code]) => code === lang) ? lang : 'en');
+setNames(LANGS.some(([code]) => code === lang) ? lang : 'en');
 if (!store.get('seen', false)) { store.set('seen', true); $('help').hidden = false; }
 
 // for the end-to-end test

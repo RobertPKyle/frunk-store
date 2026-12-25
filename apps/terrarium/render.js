@@ -23,6 +23,7 @@ export function createRenderer(canvas) {
   var reef = null, reefSeed = -1;
   var creatureGlow = [];
   var darterGlow = null;
+  var lastCamera = { scale: 1, panX: 0, panY: 0 };
 
   // Pre-tinted glow sprites, one per hue bucket. Tinting at draw time would
   // mean a createRadialGradient per creature per frame; this is one blit.
@@ -539,7 +540,7 @@ export function createRenderer(canvas) {
     var scale = 1 + ambient * 0.06;
     var panX = Math.sin(time * 0.031) * W * 0.02 * ambient;
     var panY = Math.cos(time * 0.023) * H * 0.02 * ambient;
-    var camera = { scale: scale, panX: panX, panY: panY };
+    var camera = lastCamera = { scale: scale, panX: panX, panY: panY };
 
     if (quality <= QUALITY.HIGH) drawCaustics(time, light);
 
@@ -603,16 +604,35 @@ export function createRenderer(canvas) {
     }
   }
 
+  // A point on the screen, with the ambient camera's push and pan taken back
+  // out. The first finger down lands while they are still on: untreated, it
+  // was up to 50px out, and two taps in five asked about a different animal.
+  function toScene(px, py) {
+    return {
+      x: W / 2 + (px - W / 2 - lastCamera.panX) / lastCamera.scale,
+      y: H / 2 + (py - H / 2 - lastCamera.panY) / lastCamera.scale
+    };
+  }
+
   function applyQuality(q) {
     if (q === QUALITY.FULL) setGlowScale(0.25);
     else if (q === QUALITY.HIGH) setGlowScale(0.125);
     else setGlowScale(0);
   }
 
+  // When the graphics process restarts, every buffer that was drawn once and
+  // kept comes back empty. With no background to cover it, each frame then went
+  // on top of the last, for as long as the tank was left running.
+  canvas.addEventListener('contextrestored', function () {
+    creatureGlow = [];
+    resize(W, H, DPR);
+  });
+
   return {
     resize: resize,
     draw: draw,
     applyQuality: applyQuality,
+    toScene: toScene,
     size: function () { return { w: W, h: H }; }
   };
 }

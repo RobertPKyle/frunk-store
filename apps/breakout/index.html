@@ -15,7 +15,8 @@
   #msg small { display: block; font-size: 17px; font-weight: 400; color: #aab3c2; margin-top: 8px; }
   button { font: inherit; font-size: 15px; min-height: 44px; padding: 0 12px; color: #c8cfda; background: rgba(20, 24, 32, .85); border: 1px solid #2f3540; border-radius: 10px; }
   #btns { position: fixed; top: 4px; right: 6px; display: flex; gap: 6px; }
-  @media (max-width: 600px) { #hud { top: 56px; padding-left: 0; justify-content: center; gap: 14px; font-size: 14px; } }
+  /* a narrow screen: under the buttons */
+  @media (max-width: 600px), (max-width: 800px) and (orientation: portrait) { #hud { top: 56px; padding-left: 0; justify-content: center; gap: 14px; font-size: 14px; } }
 </style>
 </head>
 <body>

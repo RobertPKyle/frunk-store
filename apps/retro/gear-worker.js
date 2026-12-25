@@ -10,11 +10,12 @@
 //
 // Progress is kept in IndexedDB (database named after the core), keyed by
 // the game's file name: the battery save of games that have one (copied
-// every few seconds when it changes) and a "resume" snapshot taken when the
-// game is paused, hidden or closed. Reset starts over, keeping the battery
-// save.
+// every few seconds when it changes) and a "resume" snapshot taken with it
+// and when the game is paused, hidden or closed. Reset starts over, keeping
+// the battery save.
 
 const SLOW_HZ = 54;
+const HALF_HZ = 36;   // a screen that refreshes 30 times a second is as steady as steady mode; half of that is 15
 const BATCH = 512;
 
 // db: the IndexedDB database's name; load: imports the emulator's module;
@@ -147,16 +148,27 @@ function snapshot() {
 let saving = Promise.resolve();
 const queue = job => (saving = saving.then(job).catch(() => {}));
 
-// Writes the battery save when it changed, and the resume snapshot when asked
-const persist = withSnapshot => queue(() => persistNow(withSnapshot));
-async function persistNow(withSnapshot) {
+// Writes the battery save and the resume snapshot, when asked or when the
+// battery save changed. The snapshot holds the cartridge's RAM too, and is
+// what the game starts from: an older one would undo a newer battery save if
+// the browser died before the next snapshot.
+const persist = asked => queue(() => persistNow(asked));
+async function persistNow(asked) {
   if (!gs || !game) return;
   const name = game, changed = newBattery();
-  if (!changed && !withSnapshot) return;
+  if (!changed && !asked) return;
   const record = { ...(await readSave(name)) };
   if (battery) record.battery = battery;
-  if (withSnapshot) record.state = snapshot();
+  record.state = snapshot();
   await writeSave(name, record);
+}
+
+// Puts the battery save into the cartridge's RAM. Gearsystem finds out that a
+// cartridge has a battery when the game first switches its RAM (32 KB) on:
+// until then it gives the size as 0, and a reset clears the RAM.
+function restoreBattery() {
+  const at = battery ? fn.battery() : 0;
+  if (at && battery.length === (fn.battery_size() || 0x8000)) gs.HEAPU8.set(battery, at);
 }
 
 async function load({ bytes, name }) {
@@ -177,12 +189,11 @@ async function load({ bytes, name }) {
   game = name;
   const saved = await readSave(game);
   battery = saved?.battery || null;
-  const size = fn.battery_size();
-  if (battery && battery.length === size) gs.HEAPU8.set(battery, fn.battery());
+  restoreBattery();
   if (saved?.state) {
     const p = copyIn(saved.state);
     // An unreadable snapshot (say, from another emulator version) starts over
-    if (!fn.state_load(p, saved.state.length)) fn.reset();
+    if (!fn.state_load(p, saved.state.length)) { fn.reset(); restoreBattery(); }
     fn.free(p);
   }
   held[0] = held[1] = 0;
@@ -214,7 +225,7 @@ function tick(t) {
   if (t - since >= 1000) {
     hz = Math.round(refreshes * 1000 / (t - since));
     // the first two seconds don't count: starting a game can stall
-    slowSeconds = hz < SLOW_HZ && t - loadedAt > 2000 ? slowSeconds + 1 : 0;
+    slowSeconds = hz < SLOW_HZ && hz > HALF_HZ && t - loadedAt > 2000 ? slowSeconds + 1 : 0;
     if (slowSeconds >= 3) steady = true;
     since = t;
     refreshes = 0;
@@ -265,8 +276,11 @@ onmessage = async ({ data: msg }) => {
     case 'reset': {
       if (!game) break;
       const name = game;
+      newBattery();   // a save the game made in the last few seconds
       fn.reset();
-      queue(() => readSave(name).then(old => old && writeSave(name, { ...old, state: null })));
+      restoreBattery();
+      const kept = battery && { battery };
+      queue(() => readSave(name).then(old => (old || kept) && writeSave(name, { ...old, ...kept, state: null })));
       break;
     }
     case 'save':

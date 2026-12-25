@@ -359,7 +359,12 @@ function showNote(key) {
 }
 
 codeInput.addEventListener('input', () => {
+  // The caret stays by the same digit: a new value would put it at the end,
+  // and the digit typed over a wrong one in the middle would land there
+  const before = codeInput.value.slice(0, codeInput.selectionStart).replace(/\D/g, '').length;
   setCodeField(digits());
+  const caret = before > 3 ? before + 1 : before;
+  codeInput.setSelectionRange(caret, caret);
   // a new code while one is joining gives up on that one
   if (busy) { ++session; const l = link; link = null; l?.close(); setBusy(false); setError(null); }
   if (error) setError(null); else setBusy(false);

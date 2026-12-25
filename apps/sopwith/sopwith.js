@@ -6,7 +6,7 @@
 // buttons beside the picture and reads controllers itself (the car lists each
 // one twice), and passes both on through the web_* calls the patch adds.
 
-import { padMenu, reason, secondTap } from '../_shared/gamepage.js';
+import { loadSaves, padMenu, reason, secondTap } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { memberGate } from '../_shared/members.js';
 
@@ -42,6 +42,7 @@ const NO_LOAD = 'Couldn\'t load the game. Check the connection and try again.';
 function failed(text, title) {
   if (title) $('failedTitle').textContent = title;
   running = false;
+  audio?.close().catch(() => {});   // the engine may run on behind this, and its sound with it
   $('loading').hidden = true;
   $('failedText').textContent = text;
   $('failed').hidden = false;
@@ -54,19 +55,20 @@ const focusGame = () => { if (running && $('name').hidden) canvas.focus({ preven
 
 // ---------- saving ----------
 
-let syncing = false, again = false;
+// The game writes its settings and scores as files; this carries them to
+// IndexedDB. A write takes the files as they were when it began, so a call made
+// during one waits for another after it: that one has what was saved just
+// before leaving
+let saving = null, saveNext = null;
 function save() {
   if (!game || !running) return Promise.resolve();
-  if (syncing) { again = true; return Promise.resolve(); }
-  syncing = true;
-  return new Promise(resolve => game.FS.syncfs(false, err => {
-    syncing = false;
+  if (saving) return saveNext ||= saving.then(() => { saveNext = null; return save(); });
+  saving = new Promise(resolve => game.FS.syncfs(false, err => {
     if (err) console.warn('saving failed', err);
     resolve();
-    if (again) { again = false; save(); }
-  }));
+  })).catch(() => {}).then(() => { saving = null; });
+  return saving;
 }
-// the game writes its settings and scores as files; this carries them to IndexedDB
 setInterval(save, 10000);
 
 // The hub's Apps button (or the car's back button) unloads this page. The hub
@@ -141,7 +143,7 @@ function readState() {
 // was over a second: then it goes on from where it was, so it's never woken
 // before that.
 const PASS = 10, FORGET = 1100;
-let wakeGame = null, pausedAt = 0;
+let wakeGame = null, pausedAt = 0, waking = 0;
 let sheetPress = false;   // the press that closed the sheet mustn't also fire or bomb
 {
   const real = window.setTimeout;
@@ -154,7 +156,8 @@ const pauseItems = [$('resumeBtn'), $('againBtn'), $('endBtn2')];
 function lightItem(b) { for (const x of pauseItems) x.classList.toggle('padlit', x === b); }
 
 function pause() {
-  if (paused || !running || screen !== GAME || textWanted) return;
+  if (!running || screen !== GAME || textWanted || !$('paused').hidden) return;
+  clearTimeout(waking);   // told to carry on, but not awake yet: it stays asleep
   releaseAll();
   paused = true;
   pausedAt = performance.now();
@@ -168,7 +171,7 @@ function resume(key) {
   releaseAll();
   sheetPress = true;
   if (key) game._web_ctrl(key.charCodeAt(0));   // Ctrl+R or Ctrl+Q, read as the game wakes
-  setTimeout(() => {
+  waking = setTimeout(() => {
     paused = false;
     const wake = wakeGame;
     wakeGame = null;
@@ -177,7 +180,7 @@ function resume(key) {
   }, Math.max(0, pausedAt + FORGET - performance.now()));
   focusGame();
 }
-$('pauseBtn').onclick = () => (paused ? resume() : pause());
+$('pauseBtn').onclick = () => ($('paused').hidden ? pause() : resume());
 $('resumeBtn').onclick = () => resume();
 $('againBtn').onclick = () => resume('r');
 $('endBtn2').onclick = () => resume('q');
@@ -267,11 +270,11 @@ $('field').addEventListener('pointerdown', e => { if (e.pointerType === 'touch')
 // ---------- controller ----------
 
 // The car lists each controller twice: the device itself, and a "Tesla Virtual
-// Gamepad" copy with the standard layout, whose A and B are the other way
-// round. Buttons come only from the standard pad when there is one; the
+// Gamepad" copy with the standard layout. Buttons come only from standard pads
+// when there are any, all of them together (a phone may be one more); the
 // device's own axes still count for direction, since a small controller's
-// D-pad may arrive only there. (window.fakePads stands in for real pads in the
-// end-to-end check.)
+// D-pad may arrive only there. A and B are the buttons with those letters.
+// (window.fakePads stands in for real pads in the end-to-end check.)
 const REPEAT = [350, 120];
 const padHeld = new Map();   // game key -> held by the controller
 const padDown = new Map();   // button -> down last time
@@ -279,32 +282,33 @@ let repeatDir = 0, repeatAt = 0, padSeen = false;
 
 function readPad() {
   const pads = [...(window.fakePads || navigator.getGamepads?.() || [])].filter(Boolean);
-  const standard = pads.filter(p => p.mapping === 'standard');
-  const pad = standard[0] || pads[0];
-  if (!pad) return null;
-  let x = pad.axes[0] || 0, y = pad.axes[1] || 0;
-  const std = pad.mapping === 'standard';
-  const on = i => !!pad.buttons[i]?.pressed;
+  if (!pads.length) return null;
+  const std = pads.some(p => p.mapping === 'standard');
+  const use = std ? pads.filter(p => p.mapping === 'standard') : pads.slice(0, 1);
+  const on = (...at) => use.some(p => at.some(i => p.buttons[i]?.pressed));
+  // where A and B are
+  const face = at => use.some(p => p.buttons[window.__frunkPad?.swapped?.(p) ? 1 - at : at]?.pressed);
+  const most = i => use.reduce((v, p) => (Math.abs(p.axes[i] || 0) > Math.abs(v) ? p.axes[i] : v), 0);
+  let x = most(0), y = most(1);
   if (std) {
     if (on(14)) x = -1;
     if (on(15)) x = 1;
     if (on(12)) y = -1;
     if (on(13)) y = 1;
+    for (const p of pads) {
+      if (p.mapping === 'standard') continue;
+      if (Math.abs(p.axes[0] || 0) > 0.5) x = p.axes[0];
+      if (Math.abs(p.axes[1] || 0) > 0.5) y = p.axes[1];
+    }
   }
-  for (const p of pads) {
-    if (p === pad || !standard.length) continue;
-    if (Math.abs(p.axes[0] || 0) > 0.5) x = p.axes[0];
-    if (Math.abs(p.axes[1] || 0) > 0.5) y = p.axes[1];
-  }
-  const swap = /tesla virtual/i.test(pad.id);
   return {
     x, y,
-    a: std ? (swap ? on(1) : on(0)) : on(0),
-    b: std ? (swap ? on(0) : on(1)) : on(1),
+    a: std ? face(0) : on(0),
+    b: std ? face(1) : on(1),
     x2: std ? on(2) : on(3),
     y2: std ? on(3) : on(4),
-    lb: std ? on(4) || on(6) : on(6) || on(8),
-    rb: std ? on(5) || on(7) : on(7) || on(9),
+    lb: std ? on(4, 6) : on(6, 8),
+    rb: std ? on(5, 7) : on(7, 9),
     start: std ? on(9) : on(11),
   };
 }
@@ -323,7 +327,11 @@ function padKey(key, down) {
 
 function pollPad(now) {
   const p = readPad();
-  if (!p) return;
+  if (!p) {
+    // the controller left: what it held is let go
+    for (const key of padHeld.keys()) padKey(key, false);
+    return;
+  }
   const any = p.a || p.b || p.x2 || p.y2 || p.lb || p.rb || p.start || Math.abs(p.x) > 0.5 || Math.abs(p.y) > 0.5;
   if (any) input.auto('pad');
   if (any && !padSeen) {
@@ -439,10 +447,7 @@ async function play() {
     const FS = game.FS;
     FS.mkdir(SAVES);
     FS.mount(FS.filesystems.IDBFS, {}, SAVES);
-    await new Promise(resolve => FS.syncfs(true, err => {
-      if (err) console.warn('loading saves failed', err);
-      resolve();
-    }));
+    await loadSaves(FS, SAVES);
     window.sopwithGame = () => game;
     running = true;
     $('loading').hidden = true;

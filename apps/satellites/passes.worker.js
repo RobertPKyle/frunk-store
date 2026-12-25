@@ -63,12 +63,11 @@ function refine(rec, t0, t1) {
   const top = lit.reduce((a, b) => (b[1] > a[1] ? b : a));
   if (top[1] < MIN_ALT) return null;
   const a = lit[0], b = lit[lit.length - 1];
-  const last = path.indexOf(b);
   return {
     start: a[0], end: b[0], top: top[0], maxAlt: top[1], topAz: top[2], minRange: top[4],
     startAlt: a[1], startAz: a[2], endAlt: b[1], endAz: b[2],
-    // The satellite fades out mid-sky when it enters Earth's shadow
-    intoShadow: last < path.length - 1 && b[1] > 5,
+    // The satellite fades out mid-sky when it enters Earth's shadow or day breaks
+    fades: b[1] > 5,
     path: path.map(p => p.slice(0, 4)),
   };
 }

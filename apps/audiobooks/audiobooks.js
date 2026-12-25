@@ -48,6 +48,7 @@ let openToken = 0, retryTimer = 0, retryDelay = 5;
 let lastTime = 0, lastMoved = 0;
 let sleepIndex = 0, sleepEnd = 0, fading = false;
 let finishedBook = null;   // heard to the end: no place to keep any more
+let status = '';           // about the book in the player, so only its own page shows it
 let moreFailed = false;   // the full catalog couldn't load
 
 function el(tag, props = {}, ...children) {
@@ -65,8 +66,8 @@ function clock(s) {
 }
 
 function length(s) {
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`;
-  const h = Math.floor(s / 3600), m = Math.round(s / 60) % 60;
+  const min = Math.max(1, Math.round(s / 60)), h = Math.floor(min / 60), m = min % 60;
+  if (!h) return `${m} min`;
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
@@ -316,7 +317,7 @@ function renderBook() {
   }
   renderChapters();
   renderPlayer();
-  if (!here) setStatus('');
+  $('status').textContent = here ? status : '';
 }
 
 function savedFor(b) {
@@ -337,7 +338,8 @@ function renderChapters() {
     row.setAttribute('aria-current', String(i === now));
     row.onclick = () => {
       // The chapter the book is at carries on from its place, rather than starting over
-      if (i !== shownChapter()) listen(viewing, i, 0, true);
+      // (at the end of the book there's nothing to carry on with)
+      if (i !== shownChapter() || viewing === finishedBook) listen(viewing, i, 0, true);
       else if (loaded !== viewing || !wantPlaying) play();
     };
     return row;
@@ -377,7 +379,8 @@ function listen(book, ch, t, play) {
 }
 
 function setStatus(text) {
-  $('status').textContent = text;
+  status = text;
+  $('status').textContent = loaded === viewing ? text : '';
 }
 
 // The book on screen, or else the one in the player
@@ -406,8 +409,8 @@ function play() {
 function pause() {
   wantPlaying = false;
   pausedAt = Date.now();
+  audio.pause();   // before the volume goes back up, or a bit of loud sound can get out
   stopFade();
-  audio.pause();
   savePosition();
   setStatus('');
   renderPlayer();
@@ -426,7 +429,7 @@ function playRefused(e) {
 
 function retry() {
   clearTimeout(retryTimer);
-  pendingSeek = audio.currentTime || lastTime;
+  pendingSeek = audio.currentTime || pendingSeek;   // still pending if the last try never got as far as playing
   lastMoved = Date.now();
   audio.load();
 }
@@ -434,6 +437,7 @@ function retry() {
 function skip(by) {
   if (!loaded || !Number.isFinite(audio.duration)) return;
   audio.currentTime = Math.max(0, Math.min((audio.duration || 0) - 1, audio.currentTime + by));
+  reopen();
   renderPlayer();
 }
 
@@ -487,6 +491,13 @@ function savePosition(at = audio.currentTime || pendingSeek) {
   const recent = Object.entries(progress).sort((a, b) => b[1].at - a[1].at).slice(0, KEEP_RECENT);
   progress = Object.fromEntries(recent);
   store.set(PROGRESS_KEY, progress);
+}
+
+// Going back after the end: Play carries on from there, not from chapter 1
+function reopen() {
+  if (loaded !== finishedBook) return;
+  finishedBook = null;
+  setStatus('');
 }
 
 function finished() {
@@ -545,8 +556,11 @@ seek.addEventListener('input', () => {
 seek.addEventListener('change', () => {
   dragging = false;
   if (Number.isFinite(audio.duration)) audio.currentTime = seek.value / 1000 * audio.duration;
+  reopen();
   savePosition();
 });
+// A drag that ends where it began has no change event
+for (const type of ['pointerup', 'pointercancel']) seek.addEventListener(type, () => setTimeout(() => { dragging = false; }));
 
 function showSpeed() {
   $('speedBtn').textContent = `${settings.speed}×`;
@@ -638,11 +652,11 @@ setInterval(() => {
   if (!wantPlaying) return;
   if (++saveCount >= 5) { saveCount = 0; savePosition(); }
   // Playback can stall with no error at all when a connection fades out
-  const t = audio.currentTime;
+  const t = audio.currentTime || pendingSeek;
   if (t !== lastTime) {
     lastTime = t;
     lastMoved = Date.now();
-    if ($('status').textContent === WAITING) setStatus('');
+    if (status === WAITING) setStatus('');
     return;
   }
   const still = (Date.now() - lastMoved) / 1000;

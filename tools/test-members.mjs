@@ -181,6 +181,21 @@ await check('a holder stays in while the tokens stay, whatever the price does', 
   await call('dev-wallet', { price: 0.0005 });
 });
 
+await check('a holder\'s screen that locked no longer counts as open', async () => {
+  const w = newWallet();
+  await call('dev-wallet', { price: 0.0005, address: w.address, tokens: 200000 });
+  const phone = await signIn(w);
+  for (let i = 0; i < 2; i++) {
+    await call('dev-wallet', { address: w.address, tokens: 200000 });
+    const c = await car();
+    await call('approve', { pass: phone.pass, lid: c.lid });
+    const { pass } = await call('poll', c);
+    assert.equal((await call('me', { pass: phone.pass })).screens, 1);
+    await call('dev-wallet', { address: w.address, tokens: 5 });
+    assert.equal((await call('check', { pass })).ok, false);
+  }
+});
+
 await check('a signature must be the wallet\'s own, on this site\'s message, once', async () => {
   const w = newWallet(), thief = newWallet();
   await call('dev-wallet', { address: w.address, tokens: 1e6 });

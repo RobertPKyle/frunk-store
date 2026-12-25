@@ -162,7 +162,9 @@ async function ask() {
   const stop = asking = new AbortController();
   const key = wanted();
   try {
-    const res = await fetch(`/api/planes?${key}`, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(WAIT)]) });
+    // Safari before 17.4 has no AbortSignal.any: there, only the next question ends this one
+    const signal = AbortSignal.any?.([stop.signal, AbortSignal.timeout(WAIT)]) ?? stop.signal;
+    const res = await fetch(`/api/planes?${key}`, { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     askedKey = key;
@@ -173,7 +175,8 @@ async function ask() {
     dirty = true;
     placeTags();
     renderPanel();
-    if (selected?.info?.failed) lookUp(selected);   // the connection's back
+    // The connection's back, or a plane just off the ground now says its callsign
+    if (selected?.info && needsLookUp(selected)) lookUp(selected);
   } catch (e) {
     if (stop.signal.aborted) return;
     failures++;
@@ -458,9 +461,13 @@ function row(i) {
   $('list').append(button);
   return (rows[i] = { button, ...parts });
 }
-$('list').addEventListener('pointerdown', () => { touchingList = true; }, { passive: true });
-addEventListener('pointerup', () => { if (touchingList) { touchingList = false; renderList(); } }, { passive: true });
-addEventListener('pointercancel', () => { if (touchingList) { touchingList = false; renderList(); } }, { passive: true });
+// The click comes after pointerup, and sorting the list in between would put
+// another plane in the tapped row
+let releaseTimer = 0;
+const releaseList = () => { touchingList = false; renderList(); };
+$('list').addEventListener('pointerdown', () => { clearTimeout(releaseTimer); touchingList = true; }, { passive: true });
+addEventListener('pointerup', () => { if (touchingList) releaseTimer = setTimeout(releaseList, 300); }, { passive: true });
+addEventListener('pointercancel', () => { if (touchingList) releaseList(); }, { passive: true });
 
 function renderList() {
   if (touchingList || !map || selected) return;
@@ -530,22 +537,28 @@ const looked = new Map();
 async function adsbdb(path) {
   if (looked.has(path)) return looked.get(path);
   const answer = fetch(DETAILS + path, { signal: AbortSignal.timeout(WAIT) })
-    .then(res => (res.ok ? res.json() : null))
+    .then(res => {
+      if (res.ok) return res.json();
+      if (res.status === 404 || res.status === 400) return null;   // not in its records
+      throw new Error(`HTTP ${res.status}`);
+    })
     .then(j => j?.response ?? null)
     .catch(() => { looked.delete(path); throw new Error('no answer'); });   // not remembered, so it can be asked again
   looked.set(path, answer);
   return answer;
 }
 
+const needsLookUp = p => !p.info || p.info.failed || (p.callsign && p.callsign !== p.info.callsign);
+
 async function lookUp(p) {
-  const hex = p.hex.replace(/^~/, '');
+  const hex = p.hex.replace(/^~/, ''), callsign = p.callsign;
   let failed = false;
   const asked = path => adsbdb(path).catch(() => { failed = true; return null; });
   const [craft, flight] = await Promise.all([
     asked(`/aircraft/${encodeURIComponent(hex)}`),
-    p.callsign ? asked(`/callsign/${encodeURIComponent(p.callsign)}`) : null,
+    callsign ? asked(`/callsign/${encodeURIComponent(callsign)}`) : null,
   ]);
-  const info = { failed, airline: flight?.flightroute?.airline?.name, owner: craft?.aircraft?.registered_owner };
+  const info = { failed, callsign, airline: flight?.flightroute?.airline?.name, owner: craft?.aircraft?.registered_owner };
   if (craft?.aircraft) info.type = [craft.aircraft.manufacturer, craft.aircraft.type].filter(Boolean).join(' ');
   const f = flight?.flightroute;
   if (f?.origin && f?.destination) {
@@ -599,7 +612,7 @@ function renderDetail() {
   parts.push(el('p', { className: 'kind', textContent: info?.type || typeName(p.type, p.cat) }));
   parts.push(el('p', { className: 'ids', textContent: [p.callsign, p.reg].filter(Boolean).join('  ') || p.hex.toUpperCase() }));
   if (p.emergency) parts.push(el('p', { className: 'alarm', textContent: 'This plane is reporting an emergency.' }));
-  if (p.lost) parts.push(el('p', { className: 'gone', textContent: 'This plane stopped reporting. These are its last known details.' }));
+  if (p.lost) parts.push(el('p', { className: 'gone', textContent: 'No new reports from this plane. These are its last known details.' }));
 
   if (info?.route) {
     const stop = s => {
@@ -642,7 +655,7 @@ function select(p) {
     locate(selected, Date.now());
     renderDetail();
     $('detail').scrollTop = 0;
-    if (!selected.info) lookUp(selected);
+    if (needsLookUp(selected)) lookUp(selected);
   } else {
     renderList();
   }
@@ -748,17 +761,19 @@ function setPlace(p) {
 // At start, a car with no fix yet stays on the saved place. A tap on Here asks.
 function useCar(quiet) {
   if (!navigator.geolocation) { pickPlace().then(setPlace); return; }
+  const was = place;
   $('status').textContent = 'Finding this car…';
   navigator.geolocation.getCurrentPosition(
     pos => {
       $('status').textContent = '';
+      if (place !== was) return;   // another place was picked meanwhile
       const p = herePlace(pos.coords.latitude, pos.coords.longitude);
       savePlace(p);
       setPlace(p);
     },
     err => {
       $('status').textContent = '';
-      if (quiet !== true || !place) pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
+      if (place === was && (quiet !== true || !place)) pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
     },
     { timeout: 12000, maximumAge: 60_000 },
   );

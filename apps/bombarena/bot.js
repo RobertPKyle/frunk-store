@@ -13,11 +13,13 @@ import { CELLS, DIRS, FLAME, FUSE, ITEM, SPIRAL, W, at, inside } from './arena.j
 // room: safe cells it wants within reach before it drops a bomb near another
 // car. trap: how many cells away it still looks for a spot that shuts somebody
 // in. lazy: how often it lets a chance to drop a bomb go by. shy: it keeps
-// away from gremlins.
+// away from gremlins. stay: how much it likes to stay on the cell it was after,
+// once there. With noise as low as hard's, any would keep it there for good on
+// a lot with nothing left to open or pick up.
 export const LEVELS = {
-  easy: { pace: 34, notice: 72, nerve: 0.2, noise: 5, room: 1, trap: -1, lazy: 0.7, shy: false },
-  normal: { pace: 24, notice: 88, nerve: 0.7, noise: 2.8, room: 1, trap: -1, lazy: 0.5, shy: true },
-  hard: { pace: 6, notice: 999, nerve: 0.7, noise: 1.5, room: 2, trap: 3, lazy: 0, shy: true },
+  easy: { pace: 34, notice: 72, nerve: 0.2, noise: 5, room: 1, trap: -1, lazy: 0.7, shy: false, stay: 1.2 },
+  normal: { pace: 24, notice: 88, nerve: 0.7, noise: 2.8, room: 1, trap: -1, lazy: 0.5, shy: true, stay: 1.2 },
+  hard: { pace: 6, notice: 999, nerve: 0.7, noise: 1.5, room: 2, trap: 3, lazy: 0, shy: true, stay: 0 },
 };
 
 const WORTH = { [ITEM.BOMB]: 7, [ITEM.RANGE]: 7, [ITEM.SPEED]: 7, [ITEM.KICK]: 5, [ITEM.PIERCE]: 5, [ITEM.SHIELD]: 9, [ITEM.GREMLIN]: -8 };
@@ -237,7 +239,7 @@ export function createBot(level, rng) {
     for (const n of s.cells) {
       if (!stays(g, hits, n, s.time[n])) continue;
       const far = s.time[n] / s.k;
-      let base = -far * 0.55 + rng() * L.noise + (n === kept ? 1.2 : 0);
+      let base = -far * 0.55 + rng() * L.noise + (n !== kept ? 0 : n === c ? L.stay : 1.2);
       // through where there'll be fire: possible, but better to wait
       for (let i = n; s.from[i] >= 0; i = s.from[i]) if (hits[i] || hits[s.from[i]]) { base -= 5; break; }
       if (g.item[n]) base += WORTH[g.item[n]];

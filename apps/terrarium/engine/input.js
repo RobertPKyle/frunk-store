@@ -24,7 +24,7 @@ export function createInput(el, handlers) {
 
   function fire(name, arg) {
     var fn = handlers[name];
-    if (fn) fn(arg);
+    if (fn) return fn(arg);
   }
 
   function down(e) {
@@ -43,8 +43,9 @@ export function createInput(el, handlers) {
     rec.timer = setTimeout(function () {
       if (!pointers.has(rec.id)) return;
       if (rec.moved > tapSlop) return;
-      rec.longFired = true;
-      fire('onLongPress', rec);
+      // A handler with nothing to do for it returns false, and the finger can
+      // still turn out to be a slow tap.
+      rec.longFired = fire('onLongPress', rec) !== false;
     }, longPressMs);
 
     pointers.set(e.pointerId, rec);
@@ -75,7 +76,8 @@ export function createInput(el, handlers) {
     pointers.delete(e.pointerId);
 
     var held = performance.now() - rec.startedAt;
-    var isTap = !rec.longFired && rec.moved <= tapSlop && held <= tapMs;
+    // A touch the system took back was never a tap.
+    var isTap = e.type === 'pointerup' && !rec.longFired && rec.moved <= tapSlop && held <= tapMs;
     if (isTap) fire('onTap', rec);
     fire('onUp', rec);
     e.preventDefault();

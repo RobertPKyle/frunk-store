@@ -9,7 +9,10 @@
   :root { --bg: #0a0c0a; --panel: #121612; --card: #1a201a; --line: rgba(190, 255, 190, .14); --text: #ecf2ea; --muted: #9aa898;
           --accent: #8be08b; --money: #ffd166; --bad: #ff6b6b; --good: #8be08b; --info: #7cc7ff; }
   * { box-sizing: border-box; }
+  /* Off the map the browser would take a sideways swipe for "back", which closes
+     the game, and zoom the whole page for two fingers */
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; overflow: hidden;
+               overscroll-behavior: none; touch-action: pan-y;
                -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   button { font: inherit; color: inherit; cursor: pointer; }
   .btn { min-height: 44px; padding: 8px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); white-space: nowrap; }
@@ -41,20 +44,22 @@
 
   /* ---------- sheets ---------- */
   .overlay { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 12px 12px 12px 12px; background: rgba(4, 6, 4, .78); }
-  .sheet { display: flex; flex-direction: column; gap: 10px; width: min(560px, 100%); max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
+  .sheet { display: flex; flex-direction: column; gap: 10px; width: min(560px, 100%); max-height: 100%; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
            padding: 16px 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
   .sheet h3 { margin: 0; font-size: 19px; font-weight: 650; }
   .sheet p { margin: 0; font-size: 15px; color: #d6dfd3; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .row.end { justify-content: flex-end; }
   .seg { display: flex; border-radius: 12px; border: 1px solid var(--line); overflow: hidden; }
+  .sheet > .seg { flex: none; }   /* in a sheet taller than the screen it would be squashed flat */
   .seg button { flex: 1; min-height: 44px; padding: 6px 12px; background: var(--card); border: 0; border-left: 1px solid var(--line); }
   .seg button:first-child { border-left: 0; }
   .seg button.on { background: var(--accent); color: #0d1f0d; font-weight: 700; }
   label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
   input[type=text] { min-height: 46px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
                      font: 600 17px system-ui, sans-serif; user-select: text; -webkit-user-select: text; }
-  #newMap { width: 100%; max-width: 360px; aspect-ratio: 6 / 5; align-self: center; border-radius: 10px; image-rendering: pixelated; background: #000; }
+  /* the two maps are as large as leaves room for the rest of their sheet */
+  #newMap { width: 100%; max-width: clamp(120px, 120vh - 467px, 360px); aspect-ratio: 6 / 5; align-self: center; border-radius: 10px; image-rendering: pixelated; background: #000; }
   .stats { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 15px; }
   .stats dt { color: var(--muted); }
   .stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
@@ -66,7 +71,7 @@
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; font-size: 15px; }
   .toggle small { display: block; color: var(--muted); font-size: 13px; }
-  #overview { display: block; width: 100%; max-width: 480px; aspect-ratio: 6 / 5; align-self: center; border-radius: 10px; image-rendering: pixelated; background: #000; touch-action: none; }
+  #overview { display: block; width: 100%; max-width: clamp(240px, 120vh - 330px, 480px); aspect-ratio: 6 / 5; align-self: center; border-radius: 10px; image-rendering: pixelated; background: #000; touch-action: pan-y; }
   .layers { display: flex; flex-wrap: wrap; gap: 6px; }
   .layers button { min-height: 38px; padding: 4px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-size: 14px; }
   .layers button.on { border-color: var(--accent); color: var(--accent); }

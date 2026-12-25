@@ -55,10 +55,12 @@ async function withStore(mode, fn) {
   });
 }
 
-// The worlds: [{ name, path, time, bytes }], most recently played first
-async function listWorlds() {
+// The worlds: [{ name, path, time, bytes }], most recently played first. A
+// failed read is tried once more: with no world listed, a new one would be
+// called World 1 again and replace the first.
+async function listWorlds(again = true) {
   const out = [];
-  await withStore('readonly', s => {
+  const read = await withStore('readonly', s => {
     const req = s.openCursor(IDBKeyRange.bound(MAPS, MAPS + '￿'));
     req.onsuccess = () => {
       const c = req.result;
@@ -70,7 +72,8 @@ async function listWorlds() {
       c.continue();
     };
     return req;
-  }).catch(() => {});
+  }).then(() => true, () => false);
+  if (!read && again) return listWorlds(false);
   return out.sort((a, b) => b.time - a.time);
 }
 
@@ -83,7 +86,8 @@ function status(text) { $('status').textContent = text; }
 function ago(t) {
   const s = (Date.now() - t) / 1000;
   if (s < 90) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} minutes ago`;
+  if (s < 3570) return `${Math.round(s / 60)} minutes ago`;
+  if (s < 5400) return '1 hour ago';
   if (s < 86400 * 1.5) return `${Math.round(s / 3600)} hours ago`;
   return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
@@ -165,7 +169,8 @@ segment('sizeSeg', Object.keys(SIZES), 'size', 'Small', showNew);
 segment('landSeg', Object.keys(LANDS), 'land', 'Hills', showNew);
 segment('sharpSeg', ['Normal', 'Sharp'], 'sharp', 'Normal');
 
-$('create').onclick = () => {
+$('create').onclick = async () => {
+  await listed;   // until then a fresh name may be one a world already has, and replace it
   const size = SIZES[settings.get('size', 'Small')];
   play({ name: freshName(), fresh: { size, height: HEIGHT, flat: LANDS[settings.get('land', 'Hills')] } }, $('create'));
 };
@@ -310,8 +315,16 @@ function save() {
 // transaction queues behind them, as they touch the same store
 const flush = () => withStore('readwrite', () => null).catch(() => {});
 
-function showSaved() {
-  $('saved').textContent = lastSave ? 'Saved' : '';
+// "Saved" once the world is in IndexedDB (read behind the game's write, as in
+// flush): the game doesn't notice when that write fails. That is told once.
+let told = false;
+async function showSaved() {
+  const file = await withStore('readwrite', s => s.get(`${MAPS}${game.name}.cw`)).catch(() => null);
+  const kept = !!file && lastSave - file.timestamp < 5000;
+  $('saved').textContent = kept ? 'Saved' : '';
+  if (kept || told || document.hidden) return;
+  told = true;
+  hint('Couldn\'t save the world: this screen\'s storage may be full', 8000);
 }
 
 let hintTimer = 0;
@@ -419,7 +432,8 @@ if (parent !== window) parent.postMessage({ frunk: 'save-on-close' }, '*');
 
 addEventListener('error', e => { if (game && !ready) failed(`The game stopped: ${e.message}`); });
 
-renderLibrary().then(() => {
+const listed = renderLibrary();
+listed.then(() => {
   // Back from swapping the controls: straight into the same world
   let name = null;
   try { name = sessionStorage.getItem('blocks.reopen'); sessionStorage.removeItem('blocks.reopen'); } catch {}

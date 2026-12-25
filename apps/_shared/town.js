@@ -2,7 +2,9 @@
 // towns/ (GeoNames, CC BY 4.0, made by tools/build-towns.mjs), so no other
 // site is asked where the car is.
 //
-//   await townAt(38.57, -109.55)  -> { towns: ['Moab'], area: 'Utah', country: 'United States' }
+//   await townAt(38.57, -109.55)  -> { towns: ['Moab'], areas: ['Utah'], area: 'Utah', country: 'United States' }
+//
+// areas goes with towns: across a border, the closest town can be in another state
 
 export const CELL = 10;             // degrees
 const REACH = 0.6;                  // degrees around the spot that count
@@ -38,8 +40,9 @@ export async function townAt(lat, lon) {
       if (km < FAR) near.push({ name, km, rank: (km + 1) / radius(people), area: cell.areas[area] });
     }
   }
-  if (!near.length) return { towns: [], area: '', country: '' };
+  if (!near.length) return { towns: [], areas: [], area: '', country: '' };
   const best = near.reduce((a, b) => b.rank < a.rank ? b : a), closest = near.reduce((a, b) => b.km < a.km ? b : a);
   const [area, country] = best.area.split('|');
-  return { towns: [...new Set([best.name, closest.name])], area, country };
+  const found = best.name === closest.name ? [best] : [best, closest];
+  return { towns: found.map(t => t.name), areas: found.map(t => t.area.split('|')[0]), area, country };
 }

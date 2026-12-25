@@ -129,6 +129,8 @@ export async function loadMap(lat, lon) {
 // PNGs, open data from USGS, Copernicus and others): map tiles whose colors
 // are heights, read here off a canvas. They send CORS headers and change
 // rarely, so the browser's cache keeps them.
+// (The phone that scans a card draws it too, and an iPhone on iOS 15 has no
+// AbortSignal.timeout: it goes without the limit.)
 const TERRAIN = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
 const TILE = 256;
 
@@ -136,10 +138,10 @@ const tileX = (lon, z) => (lon + 180) / 360 * 2 ** z;
 const tileY = (lat, z) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z; };
 
 async function terrainTile(z, x, y) {
-  let res = await fetch(`${TERRAIN}/${z}/${x}/${y}.png`, { signal: AbortSignal.timeout(20_000) });
+  let res = await fetch(`${TERRAIN}/${z}/${x}/${y}.png`, { signal: AbortSignal.timeout?.(20_000) });
   if (!res.ok && res.status >= 500) {   // a hiccup on a busy connection gets a second try
     await new Promise(r => setTimeout(r, 2500));
-    res = await fetch(`${TERRAIN}/${z}/${x}/${y}.png`, { signal: AbortSignal.timeout(20_000) });
+    res = await fetch(`${TERRAIN}/${z}/${x}/${y}.png`, { signal: AbortSignal.timeout?.(20_000) });
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   // Exact colors matter: they are numbers, not a picture
@@ -207,6 +209,13 @@ function fitTitle(ctx, text, font, maxW, maxH, lineGap) {
   return best;
 }
 
+// A line of text at its usual size, or smaller when it's too wide for the card
+function lineFont(ctx, text, px, font) {
+  ctx.font = `${px}px ${font}`;
+  const room = W - 2 * (BORDER + 45), wide = ctx.measureText(text).width;
+  if (wide > room) ctx.font = `${px * room / wide}px ${font}`;
+}
+
 function hatch(ctx) {
   // The cross-weave of a linen postcard
   const t = document.createElement('canvas');
@@ -247,9 +256,12 @@ function postDate(iso) {
   return `${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][m - 1]} ${d} ${y}`;
 }
 
-function textOnCircle(ctx, text, cx, cy, r, start, step) {
+// turns: how much of the circle each letter gets
+function textOnCircle(ctx, text, cx, cy, r, turns) {
+  let next = -Math.PI / 2 - turns.reduce((sum, t) => sum + t, 0) / 2;
   [...text].forEach((ch, i) => {
-    const a = start + i * step;
+    const a = next + turns[i] / 2;
+    next += turns[i];
     ctx.save();
     ctx.translate(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
     ctx.rotate(a + Math.PI / 2);
@@ -346,9 +358,15 @@ function stampAndPostmark(ctx, spec, pal) {
   ctx.font = '28px "League Gothic", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const ring = (spec.area ? `${spec.name} ${spec.area}` : spec.name).toUpperCase().slice(0, 30);
-  const step = Math.min(0.2, (Math.PI * 1.15) / Math.max(1, ring.length));
-  textOnCircle(ctx, ring, 0, 0, r - 18, -Math.PI / 2 - (ring.length - 1) * step / 2, step);
+  // The state is left off when there's no room for both
+  const full = `${spec.name} ${spec.area}`.trim().toUpperCase();
+  const ring = full.length <= 30 ? full : spec.name.toUpperCase().slice(0, 30);
+  const letters = [...ring], room = Math.PI * 1.15, step = Math.min(0.2, room / Math.max(1, letters.length));
+  // Chinese and Japanese letters are as wide as they are tall, so they get more of the ring each
+  const turns = letters.map(ch => { const wide = ctx.measureText(ch).width; return wide > 20 ? Math.max(step, wide / (r - 18)) : step; });
+  const shrink = Math.min(1, room / turns.reduce((sum, t) => sum + t, 0));
+  if (shrink < 0.999) ctx.font = `${28 * shrink}px "League Gothic", sans-serif`;
+  textOnCircle(ctx, ring, 0, 0, r - 18, turns.map(t => t * shrink));
   ctx.font = '25px "League Gothic", sans-serif';
   const stamped = postDate(spec.date).split(' ');
   if (stamped.length === 3) {
@@ -438,7 +456,7 @@ function drawGreetings(ctx, spec, pal, mapImage) {
   ctx.drawImage(fill, 0, 0);
 
   if (spec.line) {
-    ctx.font = '84px "Yellowtail", cursive';
+    lineFont(ctx, spec.line, 84, '"Yellowtail", cursive');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = pal.deep;
@@ -491,7 +509,7 @@ function drawPoster(ctx, spec, pal, ridges) {
   ctx.textBaseline = 'alphabetic';
   fit.lines.forEach((l, i) => ctx.fillText(l, W / 2, groundTop + 14 + fit.size * 0.86 + i * fit.size * 0.98));
   const sub = [spec.area, spec.line].filter(Boolean).join(' • ').toUpperCase();
-  ctx.font = '42px "League Gothic", sans-serif';
+  lineFont(ctx, sub, 42, '"League Gothic", sans-serif');
   ctx.fillText(sub, W / 2, H - BORDER - 34);
 
   stampAndPostmark(ctx, spec, pal);

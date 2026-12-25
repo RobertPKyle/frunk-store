@@ -38,9 +38,10 @@ function say(text, ok) {
 
 async function api(op, data) {
   let res;
+  // an iPhone on iOS 15 has no AbortSignal.timeout, and goes without the limit
   try {
     res = await fetch(`/api/members?op=${op}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}), cache: 'no-store', signal: AbortSignal.timeout(30000),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}), cache: 'no-store', signal: AbortSignal.timeout?.(30000),
     });
   } catch { throw new Error('No connection. Try again.'); }
   const body = await res.json().catch(() => ({}));

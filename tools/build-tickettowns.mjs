@@ -66,10 +66,10 @@ function unpacked(zip) {
 
 const codeOf = new Map(STATES.map(([code, fips]) => [fips, code]));
 const KIND = / (city and borough|metro(?:politan)? government|metro township|(?:unified|consolidated) government|urban county|charter township|municipality|corporation|city|town|village|borough|township|plantation|gore|grant)$/i;
-// Governments the survey and the Gazetteer number differently, and the short
-// names of cities that merged with their county
+// Governments the survey and the Gazetteer number differently, the short names
+// of cities that merged with their county, and one whose name ends in City
 const CODES = { 1303436: '1303440', 1517000: '1571550', 2148003: '2148006', 4752004: '4752006', 3011390: '3011397', 2540675: '2540710', 2501185: '2501260', 2573405: '2573440', 4251794: '4251696', 4259040: '4259032' };
-const NAMES = { 1303440: 'Athens', 1304204: 'Augusta', 1349008: 'Macon', 1571550: 'Honolulu', 2146027: 'Lexington', 2148006: 'Louisville', 4752006: 'Nashville' };
+const NAMES = { 1303440: 'Athens', 1304204: 'Augusta', 1349008: 'Macon', 1571550: 'Honolulu', 2146027: 'Lexington', 2148006: 'Louisville', 3209700: 'Carson City', 4752006: 'Nashville' };
 const spots = { place: new Map(), cousubs: new Map() };
 for (const [kind, map] of Object.entries(spots)) {
   const [head, ...lines] = unpacked(kind)(/\.txt$/);

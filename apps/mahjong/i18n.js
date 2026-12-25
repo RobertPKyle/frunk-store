@@ -101,7 +101,7 @@ const T = {
   noScoreTW: ['Bare hand', '屁胡', '屁胡'],
   totalIs: ['{n} {unit}', '{n} {unit}', '{n} {unit}'],
   dealerLine: ['Dealer', '莊家', '庄家'],
-  streakLine: ['Dealer kept {n} times', '連 {n} 拉 {n}', '连 {n} 拉 {n}'],
+  streakLine: ['Dealer, hands kept: {n}', '連 {n} 拉 {n}', '连 {n} 拉 {n}'],
   nextHand: ['Next hand', '下一局', '下一局'],
   finalScores: ['Final scores', '最後分數', '最后分数'],
   firstPlace: ['You finished first', '你得了第一', '你得了第一'],

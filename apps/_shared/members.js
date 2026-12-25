@@ -38,7 +38,7 @@ export function tellHub() {
 
 export async function membersApi(op, data) {
   const res = await fetch(`/api/members?op=${op}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}), cache: 'no-store', signal: AbortSignal.timeout(15000),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}), cache: 'no-store', signal: AbortSignal.timeout?.(15000),   // iOS 15 has no timeout()
   });
   return res.json();
 }
@@ -170,6 +170,7 @@ export function joinPanel(box, { need = null, from, title }) {
     };
 
     async function fresh() {
+      if (!box.isConnected) return;   // gone back from it, with no connection
       if (need && await opens()) return resolve();
       say(why || 'Getting a code…');
       let link = kept();
@@ -201,7 +202,10 @@ export function joinPanel(box, { need = null, from, title }) {
         const r = await membersApi('poll', link).catch(() => null);
         if (r?.ok) {
           keep(null);
+          const had = member.get()?.pass;
           member.set({ pass: r.pass, tier: r.tier, kind: r.kind, at: Date.now() });
+          // or this screen's old pass goes on counting as one more open screen
+          if (had && had !== r.pass) membersApi('leave', { pass: had }).catch(() => {});
           if (covers(r.tier, need ?? r.tier)) return resolve();
           why = `This screen has ${PLANS[r.tier].name} now. This app needs ${PLANS[need].name}.`;
           return fresh();

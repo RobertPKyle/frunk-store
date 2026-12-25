@@ -16,7 +16,7 @@
 //
 // The engine can't be restarted within a page, so leaving a game reloads it.
 
-import { fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
+import { UNREAD, UNSAVED, fetchBlock, fetchChunks, loadSaves, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { phonePanel } from '../_shared/phone.js';
 import { MAX_WAD_FILE, cleanName, findWad, maybeWad } from '../_shared/roms.js';
@@ -85,20 +85,14 @@ const listWads = () => store('readonly', s => s.getAllKeys()).catch(() => []);
 const getWad = id => store('readonly', s => s.get(id));
 const putWad = wad => store('readwrite', s => s.put(wad));
 const deleteWad = id => store('readwrite', s => s.delete(id));
-// Everything but the data, which can be tens of MB per game
+// Everything but the data, which can be tens of MB per game. One at a time, so
+// a game that can't be read doesn't hide the others
 async function wadInfo() {
   const out = [];
-  await store('readonly', s => {
-    const req = s.openCursor();
-    req.onsuccess = () => {
-      const c = req.result;
-      if (!c) return;
-      const { data, ...info } = c.value;
-      out.push(info);
-      c.continue();
-    };
-    return req;
-  }).catch(() => {});
+  for (const id of await listWads()) {
+    const { data, ...info } = await getWad(id).catch(() => null) || {};
+    if (data) out.push(info);
+  }
   return out;
 }
 
@@ -123,7 +117,7 @@ async function saveWad(name, file) {
 
 async function addFiles(files) {
   const msg = $('addMsg');
-  let added = 0;
+  let added = 0, unsaved = false;
   const skipped = [];
   msg.textContent = 'Adding…';
   for (const file of files) {
@@ -131,9 +125,9 @@ async function addFiles(files) {
     try {
       if (await saveWad(file.name, new Uint8Array(await file.arrayBuffer()))) added++;
       else skipped.push(lastProblem ? `${file.name} (${lastProblem})` : file.name);
-    } catch { skipped.push(file.name); }
+    } catch { unsaved = true; skipped.push(`${file.name} (${UNSAVED})`); }
   }
-  msg.textContent = (added ? `Added ${added} game${added === 1 ? '' : 's'}.` : 'No Doom games (.wad or .zip) found there.') +
+  msg.textContent = (added ? `Added ${added} game${added === 1 ? '' : 's'}.` : unsaved ? 'Nothing was added.' : 'No Doom games (.wad or .zip) found there.') +
     (skipped.length ? ` Skipped: ${skipped.join(', ')}.` : '');
   renderMine();
 }
@@ -302,11 +296,27 @@ let audio = null;         // its AudioContext
 let syncing = Promise.resolve();
 let raf = 0, frames = 0, fpsSince = 0;
 
-// Copies /doom to IndexedDB (or back, with load); one copy at a time
-function sync(load = false) {
+let hintTimer = 0;
+function hint(text, ms) {
+  clearTimeout(hintTimer);
+  $('hint').textContent = text;
+  $('hint').hidden = false;
+  hintTimer = setTimeout(() => { $('hint').hidden = true; }, ms);
+}
+
+// Copies /doom to IndexedDB, one copy at a time. The game says "game saved"
+// before the copy, so a copy that fails is told once.
+let told = false;
+function sync() {
   syncing = syncing.then(() => new Promise(resolve => {
     if (!doom) return resolve();
-    doom.FS.syncfs(load, () => resolve());
+    doom.FS.syncfs(false, err => {
+      if (err && !told && !document.hidden) {
+        told = true;
+        hint('Couldn\'t save the game: this screen\'s storage may be full', 8000);
+      }
+      resolve();
+    });
   }));
   return syncing;
 }
@@ -341,20 +351,23 @@ $('failedOk').onclick = () => location.reload();
 
 async function boot(entry, data, resume) {
   loading(entry.title, 'Starting…', 0.95);
-  const { default: createDoom } = await import('./engine/crispy-doom.js');
+  // The engine's code is fetched ahead: on its own, the engine would wait for
+  // good if this download stalled. It then finds the file in the cache.
+  const [{ default: createDoom }] = await Promise.all([import('./engine/crispy-doom.js'), fetchBlock('engine/crispy-doom.wasm')]);
   const module = await createDoom({
     canvas: $('canvas'),
     SDL2: audio ? { audioContext: audio } : {},
     print: () => {},
     printErr: () => {},
-    onQuit: () => leave(),
+    // quit from the game's own menu, which keeps the game like any other way out
+    onQuit: () => { saveAll(); leave(); },
     onError: message => failed(message),
   });
   doom = module;
   const FS = module.FS;
   FS.mkdir('/doom');
   FS.mount(module.IDBFS, {}, '/doom');
-  await sync(true);
+  if (!await loadSaves(FS, '/doom')) hint(UNREAD, 8000);
   if (!exists('/doom/default.cfg')) {
     FS.writeFile('/doom/default.cfg', DEFAULTS);
     FS.writeFile('/doom/crispy-doom.cfg', DEFAULTS);
@@ -376,9 +389,7 @@ async function boot(entry, data, resume) {
   // The first time, how the game's menu works on the screen
   if (input.mode === 'touch' && !matchMedia('(hover: hover) and (pointer: fine)').matches && !settings.get('hinted', false)) {
     settings.set('hinted', true);
-    $('hint').textContent = 'Menu opens the game\'s menu: the stick moves, FIRE picks, USE goes back';
-    $('hint').hidden = false;
-    setTimeout(() => { $('hint').hidden = true; }, 9000);
+    hint('Menu opens the game\'s menu: the stick moves, FIRE picks, USE goes back', 9000);
   }
   frames = 0;
   fpsSince = performance.now();
@@ -394,7 +405,7 @@ async function play(entry, btn, resume) {
   btn?.classList.add('busy');
   // Made inside the tap, so the browser lets it play
   try { audio = new AudioContext({ sampleRate: 44100 }); audio.onstatechange = showSound; } catch { audio = null; }
-  if (audio && !settings.get('sound', true)) audio.suspend();
+  if (audio) holdSound(audio);
   try {
     loading(entry.title, 'Loading…', 0);
     const stored = await getWad(entry.id).catch(() => null);
@@ -421,6 +432,14 @@ async function play(entry, btn, resume) {
 }
 
 // ---------- sound ----------
+
+// As a game starts, SDL resumes a sound context that it finds suspended. This
+// one stays suspended while the sound is off or the page is out of sight.
+function holdSound(context) {
+  const resume = context.resume;
+  context.resume = () => (settings.get('sound', true) && !document.hidden ? resume.call(context) : Promise.resolve());
+  if (!settings.get('sound', true)) context.suspend();
+}
 
 // The browser may hold the sound back until a tap (a game started from a
 // controller, say); any tap then starts it, and the button says so
@@ -466,7 +485,9 @@ function readPads(s) {
   const standard = pads.filter(p => p.mapping === 'standard');
   const raw = pads.filter(p => p.mapping !== 'standard');
   for (const p of standard.length ? standard : raw) readPad(p, s);
-  if (standard.length) for (const p of raw) padDirs(p, s);
+  // On a controller with sticks those axes are the left stick over again:
+  // counted twice, it would turn while it steps sideways
+  if (standard.length && !s.leftStick) for (const p of raw) padDirs(p, s);
 }
 
 function padDirs(p, s) {
@@ -487,6 +508,7 @@ function readPad(p, s) {
   }
   if (Math.abs(ax[2] || 0) > 0.5 || Math.abs(ax[3] || 0) > 0.5) twinStick.add(p.index);
   const lx = dead(ax[0] || 0), ly = dead(ax[1] || 0);
+  if (lx || ly) s.leftStick = true;
   s.move += ly;
   if (twinStick.has(p.index)) {
     s.strafe += lx;
@@ -502,9 +524,12 @@ function readPad(p, s) {
   if (on(13)) s.dirs.add('down');
   if (on(14)) s.dirs.add('left');
   if (on(15)) s.dirs.add('right');
-  // by position: right face button (A on Nintendo layouts, B on Xbox) fires,
-  // bottom face button uses, left and top change weapons
-  for (const [i, b] of [[1, 'fire'], [7, 'fire'], [0, 'use'], [6, 'use'], [2, 'prev'], [3, 'next'], [4, 'sl'], [5, 'sr'], [8, 'map'], [9, 'menu']]) if (on(i)) s.held.add(b);
+  // In a level by position: right face button (A on Nintendo layouts, B on
+  // Xbox) fires, bottom face button uses, left and top change weapons. In
+  // menus the names count instead: the button marked A picks (fire) and the
+  // one marked B goes back (use), wherever the controller has them.
+  const a = scene === 1 || window.__frunkPad?.swapped?.(p) ? 1 : 0;
+  for (const [i, b] of [[a, 'fire'], [7, 'fire'], [1 - a, 'use'], [6, 'use'], [2, 'prev'], [3, 'next'], [4, 'sl'], [5, 'sr'], [8, 'map'], [9, 'menu']]) if (on(i)) s.held.add(b);
 }
 
 // While a controller is in use, the on-screen controls are hidden and the
@@ -521,10 +546,17 @@ const input = inputSwap({
 
 const clamp = v => Math.max(-1, Math.min(1, v));
 const fixed = v => Math.round(clamp(v) * 65536);
+// What the game shows: 0 title, 1 a level, 2 between levels; +4 menu open,
+// +8 paused
+let scene = 0;
+let swallow = new Set();          // buttons to ignore until they're let go
+let openSent = 0;                 // when a press that opens the menu was sent
 
 function loop(t) {
   raf = requestAnimationFrame(loop);
   if (document.hidden) return;
+  const before = scene;
+  scene = doom._web_state() & 15;
   const s = { held: new Set(), dirs: new Set(), move: 0, turn: 0, strafe: 0, stick: 0 };
   readPads(s);
   if (s.held.size || s.dirs.size || s.move || s.turn || s.strafe) input.auto('pad');
@@ -549,12 +581,22 @@ function loop(t) {
   if (s.dirs.has('right')) s.turn += 1;
   if (s.held.has('sl')) s.strafe -= 1;
   if (s.held.has('sr')) s.strafe += 1;
+  showTouch(s.held);
+  // A button that opened or closed the menu, or started the level, does
+  // nothing more until it's let go
+  if (scene !== before) swallow = new Set(s.held);
+  for (const b of swallow) if (!s.held.delete(b)) swallow.delete(b);
   let buttons = 0;
   for (const b of s.held) buttons |= BIT[b] || 0;
+  // The press that opens the menu (any button on the title) is sent once:
+  // Doom can take in two frames together, and the second would act in the
+  // menu that the first one opened
+  const opens = scene & 4 ? 0 : buttons & (scene & 3 ? BIT.menu : ~0);
+  if (opens && t - openSent < 300) buttons &= ~opens;
+  else if (opens) openSent = t;
   let dpad = 0;
   for (const d of s.dirs) dpad |= DIR[d];
   doom._web_pad(buttons, fixed(s.turn), fixed(s.move), fixed(s.strafe), dpad | (s.stick << 4));
-  showTouch(s.held);
 
   if (t - fpsSince >= 1000) {
     // 0 title, 1 playing, 2 between levels; +4 menu open, +8 paused
@@ -637,17 +679,15 @@ addEventListener('resize', e => { if (e.isTrusted) fit(); });
 // ---------- leaving ----------
 
 // Save, and stop the sound, while the screen is off or another app is
-// showing (the game itself stops with the page's refreshes)
+// showing (the game itself stops with the page's refreshes). The sound also
+// while the game still loads, or its title music would start out of sight.
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) audio?.suspend();
+  else if (audio && settings.get('sound', true)) audio.resume();
   if (!doom) return;
-  if (document.hidden) {
-    audio?.suspend();
-    saveAll();
-  } else {
-    if (audio && settings.get('sound', true)) audio.resume();
-    // Back to a game in progress: paused in its menu, not straight into a fight
-    if ((doom._web_state() & 15) === 1) press('menu');
-  }
+  if (document.hidden) saveAll();
+  // Back to a game in progress: paused in its menu, not straight into a fight
+  else if ((doom._web_state() & 15) === 1) press('menu');
 });
 
 // The hub's Apps button (or the car's back button) unloads this page. The

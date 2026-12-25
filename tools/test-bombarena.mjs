@@ -192,6 +192,36 @@ await check('a player takes over a bot in mid-round and leaves again', () => {
   must(g.cars[1].bot, 'no bot');
 });
 
+await check('a bot that takes over from a player with turned-round steering does not get it', () => {
+  const g = bare();
+  g.cars[0].curse = { type: 'swap', t: 300 };
+  g.setSeat(0, bot('hard'));
+  must(g.cars[0].curse?.type === 'slow', `it has ${g.cars[0].curse?.type}`);
+});
+
+await check('only cars of the other side count as knock-outs', () => {
+  const g = bare({ teams: 'pairs', seats: [human, human, human, human] });
+  place(g, 0, 2, 2); place(g, 1, 2, 4); place(g, 2, 4, 2); place(g, 3, 12, 10);
+  drop(g, 0); place(g, 0, 0, 10);
+  run(g, FUSE + 1);
+  must(!g.cars[1].alive && !g.cars[2].alive, 'both in the fire');
+  must(g.kos[0] === 1 && g.cars[0].ko === 1, `counted ${g.kos[0]}`);
+});
+
+await check('a hard bot goes on driving when nothing is left to open or pick up', () => {
+  const g = bare({ seats: [bot('hard'), human, off, off] });
+  place(g, 0, 2, 2); place(g, 1, 12, 10);
+  let c = -1, still = 0, most = 0;
+  for (let i = 0; i < 60 * 30 && g.phase === 'play'; i++) {
+    g.tick();
+    const now = g.cellOf(g.cars[0]);
+    still = now === c ? still + 1 : 0;
+    c = now;
+    most = Math.max(most, still);
+  }
+  must(most < 60 * 8, `it stood on one cell for ${Math.round(most / 60)} s`);
+});
+
 // ---------- bots against bots ----------
 
 function match(opts, limit = 60 * 60 * 60) {

@@ -38,7 +38,7 @@ export class Scene {
 
   resize() {
     const r = this.c.getBoundingClientRect();
-    if (!r.width || !r.height) return;
+    if (!r.width || !r.height) { this.w = 0; return; }   // out of sight: nothing to draw until it's back
     const dpr = Math.min(devicePixelRatio || 1, 1.5);
     this.w = r.width; this.h = r.height; this.dpr = dpr;
     this.c.width = Math.round(r.width * dpr);

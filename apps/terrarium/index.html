@@ -34,5 +34,12 @@
 <div id="credit">by Jason Goldfeder · jasongoldfeder.com</div>
 <div id="overlay"></div>
 <script type="module" src="main.js"></script>
+<!-- The offline cache, for a charger with no signal. This script also tells
+     the worker which files the page loaded: on a first visit they arrive
+     before it runs, so it never saw them, and the tank would not open offline
+     the next time. It never reloads the page to pick up a new build. That was
+     tried and removed: a page that reloads itself is indistinguishable, from
+     the driver's seat, from a page that is broken. -->
+<script src="/sw-register.js"></script>
 </body>
 </html>

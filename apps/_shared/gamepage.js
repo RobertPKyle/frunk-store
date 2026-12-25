@@ -87,17 +87,63 @@ export function reason(e, fallback = 'check the connection and try again') {
   return text;
 }
 
+// Reads the files a game has stored into its folder, an Emscripten IDBFS mount,
+// and once more if that fails. A write makes the store the same as the folder,
+// deleting what the folder doesn't have: so when the files can't be read, the
+// folder is unmounted. The game then plays as if it were new, and stores nothing.
+// Nor is anything written by someone who leaves while the files are being read.
+export async function loadSaves(FS, folder) {
+  const { syncfs } = FS;
+  FS.syncfs = (...args) => args.at(-1)?.(null);
+  const read = () => new Promise(resolve => syncfs(true, resolve));
+  const failed = await read() && await read();
+  FS.syncfs = syncfs;
+  if (!failed) return true;
+  console.warn('the saves could not be read, so nothing is saved this time', failed);
+  FS.unmount(folder);
+  return false;
+}
+// what a game with a place for messages says then
+export const UNREAD = 'Couldn\'t read the saved games on this screen, so this game won\'t be saved';
+
+// The same for an engine that mounts its folders and reads them by itself, and
+// may stop for good when that fails. It never hears of an error, and nothing
+// is written to a folder before what's stored for it has been read. onUnread
+// comes when it can't be.
+export function guardSaves(FS, onUnread) {
+  const { IDBFS } = FS.filesystems, { syncfs } = IDBFS;
+  const known = new WeakSet();   // the folders that have been read
+  IDBFS.syncfs = (mount, reading, done) => {
+    const end = error => {
+      if (error) console.warn(`${mount.mountpoint} couldn't be ${reading ? 'read' : 'saved'}`, error);
+      done(null);
+    };
+    const read = tries => syncfs(mount, true, error => {
+      if (error && tries > 1) return read(tries - 1);
+      if (error) onUnread?.(); else known.add(mount);
+      end(error);
+    });
+    if (reading) read(2);
+    else if (known.has(mount)) syncfs(mount, false, end);
+    else done(null);
+  };
+}
+
+// why a file the player added isn't there
+export const UNSAVED = 'couldn\'t be saved: this screen\'s storage may be full';
+
 // Quit for a game that keeps only what the player saved in it: a tap that
 // lands there by mistake shouldn't end the run, so it asks for a second one
-// within 3 seconds.
+// within 3 seconds. It asks again the next time too, on a page that stays.
 export function secondTap(btn, action) {
   const label = btn.textContent;
   let armed = 0;
+  const disarm = () => { clearTimeout(armed); armed = 0; btn.textContent = label; btn.classList.remove('armed'); };
   btn.onclick = () => {
-    if (armed) { clearTimeout(armed); action(); return; }
+    if (armed) { disarm(); action(); return; }
     btn.textContent = 'Sure?';
     btn.classList.add('armed');
-    armed = setTimeout(() => { armed = 0; btn.textContent = label; btn.classList.remove('armed'); }, 3000);
+    armed = setTimeout(disarm, 3000);
   };
 }
 
@@ -169,15 +215,20 @@ export function padMenu() {
   }
   addEventListener('pointerdown', () => light(null), true);
 
+  // All the controllers together, so any player can pick, as in the hub. The
+  // car lists one twice: the standard ones are read when there are any.
   function read() {
-    const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
-    const pad = pads.find(p => p.mapping === 'standard') || pads[0];
-    if (!pad) return { dir: null, ok: false };
-    const [x = 0, y = 0] = pad.axes;
-    const on = i => pad.mapping === 'standard' && !!pad.buttons[i]?.pressed;
-    const dir = on(12) || y < -DEAD ? 'up' : on(13) || y > DEAD ? 'down' : on(14) || x < -DEAD ? 'left' : on(15) || x > DEAD ? 'right' : null;
-    // the car's virtual pad has A and B the other way round, so either presses
-    return { dir, ok: !!(pad.buttons[0]?.pressed || pad.buttons[1]?.pressed || on(9)) };
+    const all = [...(navigator.getGamepads?.() || [])].filter(Boolean);
+    const std = all.filter(p => p.mapping === 'standard');
+    const out = { dir: null, ok: false };
+    for (const pad of std.length ? std : all.slice(0, 1)) {
+      const [x = 0, y = 0] = pad.axes;
+      const on = i => std.length > 0 && !!pad.buttons[i]?.pressed;
+      out.dir ??= on(12) || y < -DEAD ? 'up' : on(13) || y > DEAD ? 'down' : on(14) || x < -DEAD ? 'left' : on(15) || x > DEAD ? 'right' : null;
+      // the car's virtual pad has A and B the other way round, so either presses
+      out.ok ||= !!(pad.buttons[0]?.pressed || pad.buttons[1]?.pressed || on(9));
+    }
+    return out;
   }
 
   function tick() {
@@ -204,12 +255,21 @@ export function padMenu() {
     okDown = ok;
   }
 
-  addEventListener('gamepadconnected', () => {
+  function start() {
     if (polling) return;
     polling = true;
-    // this press is what told of the controller: it lights the main button
+    // this press is what told of the controller: it lights the main button,
+    // and a direction still held doesn't move on from there at once
     const root = scope();
-    if (root) light(mainButton(root, usable(root)));
+    if (root) {
+      light(mainButton(root, usable(root)));
+      dirNow = read().dir;
+      repeatAt = performance.now() + REPEAT[0];
+    }
     tick();
-  });
+  }
+  addEventListener('gamepadconnected', start);
+  // A press while the page was loading told of its controller already, and
+  // Chrome tells only once
+  if ([...(navigator.getGamepads?.() || [])].some(Boolean)) start();
 }

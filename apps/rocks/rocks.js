@@ -4,7 +4,7 @@
 // progress in /persistent, mounted from IndexedDB, and this page writes that
 // back when the game is hidden or closed.
 
-import { fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
+import { fetchPackage, guardSaves, padMenu, reason } from '../_shared/gamepage.js';
 import { mbOf } from '../_shared/engine.js';
 import { inputSwap } from '../_shared/inputswap.js';
 
@@ -26,6 +26,7 @@ const NO_LOAD = 'Couldn\'t load the game. Check the connection and try again.';
 function failed(text, title) {
   if (title) $('failedTitle').textContent = title;
   running = false;
+  audioContext()?.close().catch(() => {});   // the engine may run on behind this, and its sound with it
   $('loading').hidden = true;
   $('failedText').textContent = text;
   $('failed').hidden = false;
@@ -167,15 +168,14 @@ $('menuBtn').onclick = () => { if (running) tapKey('Escape'); };
 
 // ---------- saving ----------
 
-let writing = false;
-function save(then) {
-  if (!running || !game?.FS || writing) { then?.(); return; }
-  writing = true;
-  game.FS.syncfs(false, err => {
-    writing = false;
-    if (err) console.warn('saving failed', err);
-    then?.();
-  });
+// A write takes the files as they were when it began, so a call made during
+// one waits for another after it: that one has what was saved just before leaving
+let saving = null, saveNext = null;
+function save() {
+  if (!running || !game?.FS) return Promise.resolve();
+  if (saving) return saveNext ||= saving.then(() => { saveNext = null; return save(); });
+  saving = new Promise(resolve => game.FS.syncfs(false, resolve)).catch(() => {}).then(() => { saving = null; });
+  return saving;
 }
 setInterval(save, 30000);
 let pausedByHide = false;
@@ -194,7 +194,7 @@ document.addEventListener('visibilitychange', () => {
 // the hub's Apps button: it asks first and waits for the save
 addEventListener('message', e => {
   if (e.data?.frunk !== 'close' || e.source !== parent) return;
-  save(() => e.source.postMessage({ frunk: 'closed' }, e.origin));
+  save().then(() => e.source.postMessage({ frunk: 'closed' }, e.origin));
 });
 if (parent !== window) parent.postMessage({ frunk: 'save-on-close' }, '*');
 
@@ -238,6 +238,10 @@ async function play() {
       };
       loadScript(ENGINE + 'rocksndiamonds.data.js').then(() => loadScript(ENGINE + 'rocksndiamonds.js')).catch(reject);
     });
+    // The engine reads its files at the start and writes them back at every
+    // main menu, and it stops dead if that fails (the browser's storage is
+    // full, say): it can go on without
+    guardSaves(game.FS);
     running = true;
     engineStart = performance.now();
     game.callMain([]);
@@ -269,6 +273,6 @@ window.rocksStats = () => {
 
 // ---------- leaving ----------
 
-$('quitBtn').onclick = () => save(() => location.reload());
+$('quitBtn').onclick = () => save().then(() => location.reload());
 
 addEventListener('error', e => { if (started && e.message && !/unwind/.test(e.message)) failed(`The game stopped: ${e.message}`); });

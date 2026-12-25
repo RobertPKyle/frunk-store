@@ -33,7 +33,7 @@ const game = dosGame({
     lt: ['lshift'],             // run
     rx: [['lalt', 'left'], ['lalt', 'right']],   // the right stick strafes
     start: ['escape'],
-    back: ['escape'],
+    back: ['y'],                // yes at the game's questions (saving over a game)
   },
 });
 

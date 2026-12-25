@@ -1,5 +1,6 @@
 // Plays many Wagon Trail 1848 journeys with a plain sensible player, to check
 // the balance: how many arrive, how long it takes, how many die on the way.
+// Then checks a few rules, and fails if one is broken.
 //
 //   node tools/test-wagon.mjs            # 2000 games for each job and month
 //   GAMES=200 node tools/test-wagon.mjs
@@ -92,3 +93,60 @@ for (const job of Object.keys(G.JOBS)) {
     console.log(`${job.padEnd(10)} ${MONTH[month].padEnd(6)} ${(won / GAMES * 100).toFixed(0).padStart(5)}%  ${(days / Math.max(1, won)).toFixed(0).padStart(4)}  ${(deaths / GAMES).toFixed(2).padStart(6)}  ${(score / Math.max(1, won)).toFixed(0).padStart(5)}  ${Object.entries(causes).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([c, n]) => `${c} ${(n / GAMES).toFixed(2)}`).join(', ')}`);
   }
 }
+
+// ---------- the rules ----------
+
+let failed = 0;
+const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (!ok) failed++; };
+const party = (at, more, seed = 1) => Object.assign(G.newGame({ job: 'farmer', names: NAMES, month: 3, seed }),
+  { at, phase: 'trail', oxen: 6, food: 600, clothes: 10, ammo: 100, money: 200, medicine: 2 }, more);
+const max = k => G.ITEMS[k].max;
+console.log();
+
+// what a wagon holds: a store sells up to a limit, but trades and finds can go past it
+{
+  const s = party('kearny', { wheel: max('wheel') });
+  G.acceptTrade(s, { give: 'wheel', giveN: 1, want: 'food', wantN: 100 });
+  check(s.wheel === max('wheel') + 1 && s.food === 500, 'a trade at the limit gives what was paid for');
+  const b = party('laramie', { tongue: max('tongue') + 1 });
+  G.buy(b, { tongue: 0, food: 50 });
+  check(b.tongue === max('tongue') + 1 && b.food === 650, 'shopping leaves what was found on the trail');
+  for (const food of [max('food') - 50, max('food') + 80]) {
+    const h = party('kearny', { food }), twin = structuredClone(h);
+    const limit = G.carryLimit(h), { carried } = G.afterHunt(h, 400, 0);
+    G.advance(twin, 'camp');   // the same day without the meat
+    check(carried === limit && carried === Math.max(0, max('food') - food) && h.food === twin.food + carried, `with ${food} lb in the wagon, a hunt brings ${carried} lb and keeps it`);
+  }
+}
+
+// days on the trail: thieves, storms and the miles made
+{
+  let thefts = 0, twice = 0, sheltered = 0, late = 0, off = 0;
+  for (let seed = 0; seed < 4000; seed++) {
+    const spare = seed % 2, s = party('kearny', { wheel: spare, axle: spare, tongue: spare }, seed);
+    G.depart(s);
+    const start = s.miles;
+    let hail = 0;
+    for (let d = 1; d < 40 && s.leg; d++) {
+      for (const { text } of G.advance(s, d % 5 ? 'travel' : 'rest').notes) {
+        if (/thief/i.test(text)) {
+          const things = text.match(/food|clothing|bullet|medicine|wheel|axle|tongue/g) || [];
+          thefts++;
+          if (new Set(things).size < things.length) twice++;
+        }
+        if (/hailstorm/.test(text)) hail = d;
+        if (/shelter from the storm/.test(text)) { sheltered++; if (hail !== d - 1) late++; }
+      }
+      if (s.leg && Math.abs(s.miles - start - s.leg.done) > 1e-6) off++;
+    }
+  }
+  check(thefts && !twice, `a thief's list names each thing once (${thefts} thefts)`);
+  check(sheltered && !late, `a storm costs the day after it and no later one (${sheltered} storms)`);
+  check(!off, 'the miles traveled are the miles made');
+}
+
+check(G.routeMiles({ took: { dalles: 'raft' } }) === G.routeMiles({ took: { dalles: 'barlow' } }), 'the way down the Columbia has its miles');
+check(G.score(party('valley', { food: 5, ammo: 1, money: 0.5 })).lines.every(([, points]) => points > 0), 'the score lists nothing worth 0');
+
+console.log(failed ? `\n${failed} check(s) failed` : '\nall rule checks passed');
+process.exit(failed ? 1 : 0);

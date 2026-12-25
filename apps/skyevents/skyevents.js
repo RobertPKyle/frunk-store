@@ -94,9 +94,9 @@ function renderTonight() {
   const upcoming = [nextFull, nextNew].filter(Boolean).sort((a, b) => a.t - b.t)
     .map(e => `${e.phase === 180 ? 'Full' : 'New'} Moon ${relative(e.t)} (${weekday(e.t)}, ${day(e.t)})`);
 
-  // Before dawn, "tonight" is the night that's still going
-  const ref = new Date(now).getHours() < 6 ? now : now + 12 * 3600_000;
-  const planets = tonight(ref, place.lat, place.lon);
+  // Before dawn, "tonight" is the night that's still going: nights change at
+  // noon there, so looking six hours ahead moves on to the next one at 6 AM
+  const planets = tonight(now + 6 * 3600_000, place.lat, place.lon);
   const order = ['Venus', 'Jupiter', 'Mars', 'Saturn', 'Mercury'];
   planets.sort((a, b) => (!a.from - !b.from) || order.indexOf(a.name) - order.indexOf(b.name));
 
@@ -169,8 +169,15 @@ function card(e) {
       ...(text ? [el('p', { textContent: text })] : [])));
 }
 
+// An event is listed for the whole of its day. The night of a meteor shower and
+// a lunar eclipse can run past midnight, and stay until they're over.
+function past(e) {
+  const end = e.night ? e.night[1] - 6 * 3600_000 : e.eclipse?.partialEnd || 0;   // 6 AM there
+  return e.t < startOfDay(Date.now()) && end < Date.now();
+}
+
 function renderList() {
-  const list = events.filter(e => e.t >= startOfDay(Date.now()) && shown(e));
+  const list = events.filter(e => !past(e) && shown(e));
   const out = [];
   let month = '';
   for (const e of list) {
@@ -191,7 +198,8 @@ function compute() {
   // Let the message paint first; this takes a moment on the car's CPU
   setTimeout(() => {
     const t0 = startOfDay(Date.now());
-    events = findEvents(t0, t0 + 365 * DAY, place.lat, place.lon, t0 + 5 * 365 * DAY);
+    // From yesterday on, for what is still going after midnight
+    events = findEvents(t0 - DAY, t0 + 365 * DAY, place.lat, place.lon, t0 + 5 * 365 * DAY);
     events.end = t0 + 365 * DAY;
     renderTonight();
     renderList();
@@ -214,8 +222,12 @@ $('placeBtn').onclick = async () => {
   if (p) { place = p; compute(); }
 };
 
-// Keep "tonight" current when the app stays open
-setInterval(() => { if (events.length) renderTonight(); }, 15 * 60_000);
+// Keep "tonight" and the list current when the app stays open, also after a while away
+function refresh() {
+  if (!document.hidden && events.length) { renderTonight(); renderList(); }
+}
+setInterval(refresh, 15 * 60_000);
+document.addEventListener('visibilitychange', refresh);
 
 (async () => {
   if (place) followCar(p => { place = p; compute(); });

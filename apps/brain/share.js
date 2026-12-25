@@ -14,7 +14,8 @@ const fmt = n => Math.round(n).toLocaleString('en-US');
 async function load() {
   const id = location.hash.slice(1);
   if (!/^[A-Za-z0-9_-]{12}$/.test(id)) throw new Error('This link is damaged. Scan the code on the car again.');
-  const res = await fetch(`/api/brain?op=result&id=${id}`).catch(() => { throw new Error('Can\'t load the score. Check the connection, then reload this page.'); });
+  // an iPhone on iOS 15 has no AbortSignal.timeout, and goes without the limit
+  const res = await fetch(`/api/brain?op=result&id=${id}`, { signal: AbortSignal.timeout?.(20000) }).catch(() => { throw new Error('Can\'t load the score. Check the connection, then reload this page.'); });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -33,9 +34,9 @@ const ART_W = 640, ART_H = H;
 function brainArt() {
   try {
     const canvas = document.createElement('canvas');
-    const drawer = setup(canvas, ART_W * 2, ART_H * 2);
+    const drawer = setup(canvas, ART_W * 2, ART_H * 2, 39);   // a few frames in, for a nicer angle
     if (!drawer) return null;
-    drawer.draw(40);   // a few frames in, for a nicer angle
+    drawer.draw(1);
     const copy = Object.assign(document.createElement('canvas'), { width: ART_W, height: ART_H });
     copy.getContext('2d').drawImage(canvas, 0, 0, ART_W, ART_H);
     return copy;
@@ -95,7 +96,8 @@ async function draw(r) {
     const x = 64 + i * 230, y = 488;
     ctx.fillStyle = 'rgba(22, 26, 39, .85)';
     ctx.beginPath();
-    ctx.roundRect(x, y, 210, 92, 16);
+    if (ctx.roundRect) ctx.roundRect(x, y, 210, 92, 16);
+    else ctx.rect(x, y, 210, 92);   // iOS 15 has no roundRect either
     ctx.fill();
     ctx.fillStyle = '#918fab';
     ctx.font = `500 20px ${sans}`;
@@ -107,7 +109,8 @@ async function draw(r) {
 
   ctx.fillStyle = '#918fab';
   ctx.font = `500 20px ${sans}`;
-  ctx.fillText(`${r.chip} · ${r.threads} threads`, 64, 630);
+  // a long chip name is squeezed into 880, so it doesn't run into the site's name
+  ctx.fillText(`${r.chip} · ${r.threads} ${r.threads === 1 ? 'thread' : 'threads'}`, 64, 630, 880);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#eceaf6';
   ctx.font = `700 26px ${sans}`;
@@ -141,5 +144,8 @@ async function main() {
   }
   $('actions').hidden = false;
 }
+
+// a second code scanned into the same tab changes only the part after the #
+addEventListener('hashchange', () => location.reload());
 
 main();

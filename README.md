@@ -116,11 +116,19 @@ Engines big enough to look stuck while they download (Adventure Games,
 Arcade, OpenTTD) load their wasm through `apps/_shared/engine.js`, which
 counts what has arrived and shows it ("Loading the arcade… 12 of 39 MB").
 Vercel sends the wasm compressed and without its length, so a one-byte range
-request asks for the real size.
+request asks for the real size. A download that drops, or stalls for 20
+seconds, carries on from where it stopped.
 
 Apps that keep a player's own files (games sent from the phone, carts,
 worlds) ask for persistent storage when one is added, so the browser doesn't
 clear them to make room.
+
+Most engines keep their saves in Emscripten's IDBFS. A write there deletes
+every stored file that isn't in the engine's memory, so a game that went on
+after a failed read, or that saved while the read was under way, lost them
+all. Those games read their saves through `loadSaves` (or, when the engine
+does it by itself, `guardSaves`) in `apps/_shared/gamepage.js`: a failed read
+is tried once more, and if that fails too, nothing is written that time.
 
 ## Link previews and search
 
@@ -167,7 +175,15 @@ unlike the Tesla app's own controller (Ryzen cars and Tesla Arcade only).
   states real-looking gamepads: `navigator.getGamepads()` lists one per
   phone with the standard layout, and `gamepadconnected` fires, so games
   read them like any controller without changes. A page passes them on to
-  its own frames (TIC-80, Billiards). Rumble goes back to the phone.
+  its own frames (TIC-80, Billiards). Rumble goes back to the phone. It also
+  sorts out real controllers in the car, which lists each one twice: the
+  device, and a "Tesla Virtual Gamepad" copy with the standard layout. A
+  device that has the standard layout too (as Chrome gives an Xbox
+  controller) is left out, or it would be a second player. The layout goes by
+  place, so the letters differ: `window.__frunkPad.swapped(pad)` says whether
+  A is on button 1 (Nintendo's, 8BitDo's) or on 0 (Xbox, PlayStation, phones),
+  from the device's name. Button numbers were measured in the car with an
+  8BitDo Zero 2 only.
 - `apps/api/pad.js` only passes each phone's WebRTC offer and the car's
   answer along, through Redis lists; the buttons then go straight from phone
   to car over a data channel (18 bytes per change, no resends, out of order
@@ -514,7 +530,9 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   save. Snapshots are taken on pause, when the page is hidden, and when the
   hub closes the app: the hub posts `{ frunk: 'close' }` to apps that
   announced `{ frunk: 'save-on-close' }`, and waits up to a second for
-  `{ frunk: 'closed' }`. With a controller in use, the on-screen buttons
+  `{ frunk: 'closed' }`. The worker cores also take one with every change to
+  a battery save: a game starts from its snapshot, and an older one would
+  undo that save. With a controller in use, the on-screen buttons
   hide and the game gets their room. mGBA's per-frame callback is not used: it makes the emulator thread
   wait for the page's main thread on every frame, which dropped frames when
   the CPU was slowed to car speed. mGBA resamples sound on the main thread,
@@ -524,7 +542,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   screen about 60 times a second for 3 seconds (often the case in the car),
   steady mode draws every other refresh (the NES worker measures its own
   refreshes, which keep going when the main thread is slow), so frame rates stop bouncing; games
-  keep full speed. Tapping the frame rate shows the refresh rate and whether
+  keep full speed; a screen that refreshes 36 times a second or less gets every
+  frame. Tapping the frame rate shows the refresh rate and whether
   steady mode is on. SNES support (LakeSnes) was removed on 2026-10-15
   because it ran at about 15 fps in the car; it is in git history (commit
   3dfae87). Ships only homebrew games whose licenses allow redistribution
@@ -557,8 +576,9 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   of each controller are handled as in Retro Console), autosave to slot 77,
   settings, frame count and game state. Settings and saves live in the
   engine's `/doom` folder, kept in IndexedDB (IDBFS), with a save folder per
-  WAD; leaving the app (hidden page or the hub's close handshake) saves the
-  game, and Continue loads it with `-loadgame 77`. Defaults: classic
+  WAD; leaving the app (hidden page or the hub's close handshake), or the
+  game's own Quit, saves the game, and Continue loads it with
+  `-loadgame 77`. Defaults: classic
   320x200 at 4:3, frames interpolated on every refresh, always run, sound
   at 44100 Hz in 46 ms slices. Measured with the CPU slowed 4.5x: drawing a
   frame takes about 3 ms (6 ms at Crispy's 640x400), and the OPL music synth
@@ -617,13 +637,15 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   always-run and the usual screen size) are copied from the game folder
   to IndexedDB when they change, every 10 seconds and on leaving; the game
   is saved as "auto" when the page is hidden, when the hub's close
-  handshake asks (synchronously, like Freedoom) and when the player leaves
-  with Games. On the screen: a stick to walk, a finger anywhere else (or on
+  handshake asks (synchronously, like Freedoom), when the player leaves
+  with Games and when the game's menu opens, since it can't be once the game
+  is quitting. On the screen: a stick to walk, a finger anywhere else (or on
   FIRE) to turn and look, FIRE, JUMP and weapon buttons, and an arrows pad
   with OK and Back in menus; a button held while the game switches to or
   from a menu does nothing more until it's let go. Controllers as in
   Freedoom (the car's two copies of each, D-pad-only pads turn with left
-  and right). 320x240 by default, or 640x480 with Sharp graphics. Measured
+  and right; in menus the button marked A picks and B goes back, wherever
+  they are). 320x240 by default, or 640x480 with Sharp graphics. Measured
   with the CPU slowed 4.5x: 60 fps either way, with 110 to 200 ms of script
   a second at 320x240 and 340 to 500 at 640x480 (the start map, then a busy
   demo; drawing spans is most of it).
@@ -644,7 +666,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   self-extracting zip; `zipEntries` in `apps/_shared/roms.js` allows for
   the program in front) and keeps them in IndexedDB (database `duke3d`).
   Players add DUKE3D.GRP from a full copy they own (told apart from the
-  shareware by its second episode, `dukePath`) and DUKE.RTS. The game's
+  shareware by its second episode, `dukePath`; a copy that broke off is
+  turned down) and DUKE.RTS. The game's
   own loops run inside `main()`; with JSPI they wait for the page at the
   end of each frame (`Module.webFrame`, resolved once per refresh by the
   page's input loop) and every 50 ms in loops that don't draw
@@ -655,7 +678,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   states); a button the game clears (the map toggle) stays off until let
   go. Touches on the game make no mouse events, since the game's menus
   take clicks. Continue saves to `continue.esv` (`web_autosave`) when the
-  page is hidden, closed or left, and `web_load_at_start` loads it straight
+  page is hidden, closed or left and when the game's menu opens, and
+  `web_load_at_start` loads it straight
   away, skipping the logos. The game draws square pixels at about 270
   lines (or 540 with Sharp graphics) to fill the screen under the bar; the
   patch lets windows go below EDuke32's 640x400 minimum. Settings go in
@@ -685,7 +709,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   game starts, kept in IndexedDB, database named after the app), DOSBox
   with the game's folder as C: and an overlay drive on `/save/<id>` (IDBFS)
   for what the game writes, keys through `web_key` held at least two
-  DOSBox frames, a controller whose buttons each hold one or more keys
+  DOSBox frames (100 to 200 ms while the picture stands still),
+  a controller whose buttons each hold one or more keys
   (`pad` in the app's script; the left stick and D-pad are the arrows), the
   on-screen buttons (`data-key`), the car's
   keyboard through a hidden field, and `?run=OTHER.EXE` to run a game's
@@ -709,7 +734,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
     nothing is seeded; CONFIG.WL1 and the saves go to the overlay. The
     bottom button holds Ctrl then Enter (the game's menus read the last
     key pressed, so Enter must come second); the top button cycles the
-    weapons with 1 to 4; the right stick strafes (Alt with an arrow). The
+    weapons with 1 to 4; the right stick strafes (Alt with an arrow); Select
+    and the on-screen Yes press Y, for the game's questions. The
     menus take the first letter as a hotkey (N for New Game). Measured
     with the CPU slowed 4.5x: 70 fps turning at about 12,500 cycles. Not
     yet tried in the car.
@@ -765,7 +791,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
     CONFIG.ROT at low detail, with the mouse off and the weapon swap moved
     from Enter to Q, so the bottom button can be Ctrl and Enter. With the
     CPU slowed 4.5x: 27 fps turning at low detail, 18 at medium or high.
-    Select quicksaves (F6).
+    Select quicksaves (F6). Start holds Esc for only 30 ms: any longer brings
+    up the quit question over the menu.
   - Blake Stone: Aliens of Gold (`1bs30.zip`, v3.0, 1.5 MB, 1993–94): JAM
     Productions' game on the Wolfenstein 3D engine with textured floors and
     ceilings, licensed to Apogee. Its VENDOR.DOC terms match Keen 1's, so
@@ -795,7 +822,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   license and source. The engine's wasm and data file, its source tarball
   and the sets aren't in git, so run it before deploying `apps`. The page
   downloads the sets the first time and keeps them in IndexedDB (database
-  `openttd`), unpacks them to `/baseset/` in the engine's memory, and starts
+  `openttd`; one that can't be read is downloaded again),
+  unpacks them to `/baseset/` in the engine's memory, and starts
   OpenTTD's own title screen, or `-g autosave/exit.sav` for Continue. The
   game's folder (`/home/web_user/.openttd`: settings, saves, online content)
   is Emscripten's IDBFS, copied to IndexedDB whenever the game saves
@@ -831,7 +859,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   so players bring their own from the phone (`?app=fheroes2`) or the file
   picker: HEROES2.AGG (needed), HEROES2X.AGG (The Price of Loyalty), maps
   (.mp2, .mx2) and music, sorted by `heroesPath` in `apps/_shared/roms.js`
-  and kept in IndexedDB (database `fheroes2`). The free demo (h2demo.zip)
+  (an AGG that broke off is turned down) and kept in IndexedDB (database
+  `fheroes2`). The free demo (h2demo.zip)
   lets anyone share it but not sell it, so it isn't offered here; archive.org
   sends no CORS headers, so the car couldn't fetch it there anyway. The
   build has no module wrapper: the page sets a global `Module` (canvas,
@@ -913,7 +942,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   none is hosted here: the phone page (`/send/?app=arcade`) links each
   game's page on mamedev.org, the player downloads the zip there and sends
   it, and the car keeps it in IndexedDB (`arcade`, store `roms`) under
-  MAME's set name (a phone's "robby (1).zip" becomes `robby`). Left out:
+  MAME's set name (a phone's "robby (1).zip", "robby 2.zip" or
+  "robby-1.zip" becomes `robby`). Left out:
   the Video Klein poker machines (gambling, with a casino button panel)
   and two clone sets whose parents mamedev.org doesn't offer. MAME runs
   with `-video accel` (its default OpenGL renderer calls functions WebGL
@@ -987,7 +1017,8 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   `npm run build:billiards` (`tools/build-billiards.mjs`: a pinned commit and
   `tools/billiards/billiards-web.patch`, bundled by esbuild with the library versions upstream's
   yarn.lock pins, from `tools/billiards/deps/`). Everything online is patched out (lobby,
-  presence and usage pings, match-result uploads, link shortener, high-score links), and the
+  presence and usage pings, match-result uploads, link shortener, high-score links; `frunk.css`
+  hides the one for a break's score), and the
   game-over Menu button opens the app's own game list in place. The sounds are made by
   `tools/billiards/sounds.mjs`, since upstream's don't say where they came from. The start page
   picks the game and the computer opponent; `frunk.js` adds a Games button to the game's menu, a
@@ -1022,19 +1053,20 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   25 MB, downloaded six blocks at a time before the game runs) and
   `[next]` (the intro, the first world map and its first level, 15 MB,
   downloaded two at a time in the background); they go first in the
-  stream, so a fresh start reaches the first level without waiting on a
-  read. Rerun a trace when the data changes. Saves and options live in
-  IDBFS at `/home/web_user/.local/share/supertux2` (synced at most every
-  2 s, and when the page is hidden or the hub's close handshake asks).
-  The page filters the car's duplicate controllers like the Half-Life
+  stream, so a fresh start reaches the first level without waiting on a read.
+  From 6 to 31 December the title screen is a Christmas one, whose files
+  aren't in that list: the page adds their blocks to the first download
+  (`CHRISTMAS` in `supertux.js`). Rerun a trace when the data changes. Saves
+  and options live in IDBFS at `/home/web_user/.local/share/supertux2` (synced
+  at most every 2 s, and when the page is hidden or the hub's close handshake
+  asks). The page filters the car's duplicate controllers (phones pass) like the Half-Life
   port does, and tells the game to show its own touch controls on touch
   screens (`?touch=1`/`?touch=0` overrides). "Download everything" fills
   IndexedDB for offline play; "Remove" empties it. The data blocks get an
-  immutable cache header and the service worker skips them. Measured with
-  the CPU slowed 4.5x: 60 fps in the first level, about 550 ms/s of
-  main-thread work (the title screen about 740). The engine and data
-  aren't in git, so run it before deploying `apps`. Not yet tried in the
-  car.
+  immutable cache header and the service worker skips them. Measured with the
+  CPU slowed 4.5x: 60 fps in the first level, about 550 ms/s of main-thread
+  work (the title screen about 740). The engine and data aren't in git, so run
+  it before deploying `apps`. Not yet tried in the car.
 - `apps/blocks`: Block Builder. ClassiCube 1.3.8 (BSD-3-Clause), a
   clean-room Minecraft Classic compatible game, compiled to WebAssembly by
   `npm run build:blocks` (`tools/build-blocks.mjs`: a fixed ClassiCube
@@ -1069,7 +1101,9 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   hotbar. It sizes its buttons and text by the canvas scale, so they keep
   their size when the canvas is drawn at CSS pixels (the default) or at
   every device pixel (Sharp). Also patched: a controller the car lists
-  twice is read once (standard mapping only), no skin downloads in single
+  twice is read once (standard mapping only), one that went away lets go of
+  what it held, more than five no longer stop the game, and in menus the
+  button marked A picks and B or Select goes back; no skin downloads in single
   player, no frame rate on screen, and no "unsaved changes" prompt. A
   world made in the game's own menu gets a fresh name from the page when
   it's first saved. Measured with the CPU slowed 4.5x: a small world starts
@@ -1261,10 +1295,10 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   session, rate limits per IP. `npm run dev` serves `/api/*` locally with an in-memory store.
 - `apps/chess`: the Lichess daily chess puzzle, playable on the board. Tap a
   piece, then a highlighted square; the opponent's reply is played
-  automatically and only the best move is accepted. Next puzzle fetches a
-  random one from Lichess. The last puzzle is cached for offline use. Rules
-  come from chess.js (BSD-2-Clause); the piece art is the cburnett set
-  (CC BY-SA 3.0).
+  automatically and only the best move is accepted, or any move that mates.
+  Next puzzle fetches a random one from Lichess. The last puzzle is cached for
+  offline use. Rules come from chess.js (BSD-2-Clause); the piece art is the
+  cburnett set (CC BY-SA 3.0).
 - `apps/stockfish`: Chess vs Stockfish, full games against Stockfish 19. The
   engine is the unchanged lite single-threaded build of stockfish.js 19.0.1
   (GPL-3.0, 1.8 MB of wasm), which runs in a worker. `npm run build:stockfish`
@@ -1442,10 +1476,11 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   any size. Also a seeded shuffle, card names, a soft card sound, and a helper
   that slides cards from where they were.
 - `apps/_shared/gamepage.js`: shared by the engine ports. Downloads that resume
-  with a byte range after a drop or stall, a plain reason when one fails, a
-  second tap on Quit for games that keep only what the player saved, and a
-  controller on the start screens (D-pad or stick moves, a face button or Start
-  presses; on the "I own my games" notice Cancel is lit first).
+  with a byte range after a drop or stall, a plain reason when one fails, the
+  safe reading of saves described above, a second tap on Quit for games that
+  keep only what the player saved, and a controller on the start screens (D-pad
+  or stick moves, a face button or Start presses; on the "I own my games"
+  notice Cancel is lit first).
 - `apps/_shared/inputswap.js`: the Touch / Controller button on a game's bar.
   It swaps between the on-screen touch controls and a controller; both kinds
   of input keep working either way, the mode only decides what the screen

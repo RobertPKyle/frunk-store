@@ -269,6 +269,8 @@ function play(uci) {
 }
 
 async function reply() {
+  // your move may have ended the game, and then there is nothing to answer
+  if (game.isGameOver()) { callOff(); render(); return; }
   const mine = ++turn;
   thinking = true;
   failed = false;

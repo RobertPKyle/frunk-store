@@ -28,14 +28,25 @@ try {
 } catch (e) {
   console.warn('brain: no graphics', e);
 }
+// after a graphics reset: without a new drawer every later test would stop at this part
+$('gl').addEventListener('webglcontextrestored', () => {
+  try { drawer = setup($('gl')); drawer.draw(1); } catch (e) { console.warn('brain: no graphics', e); }
+});
 
 let run = null;       // AbortController of the test in progress
 let board = null;     // last leaderboard from the server
 let mine = null;      // this screen's latest result: { points, group?, id? }
+let shared = '';      // id of the result the QR code is for; it stays up through another test
 
 function show(id) {
   for (const s of ['intro', 'running', 'result']) $(s).hidden = s !== id;
+  moved = performance.now();
 }
+
+// The buttons change places with the screen, so the second tap of a double tap
+// lands on another one: Stop under Test again, Test again under a car. It's dropped.
+let moved = -Infinity;
+$('stage').addEventListener('click', e => { if (performance.now() - moved < 400) e.stopPropagation(); }, true);
 
 // ---------- measuring ----------
 
@@ -57,7 +68,8 @@ function cpu(count, seconds, el, signal) {
         units += data.units;
         rates[i] = units / ((data.at - from) / 1000);
       };
-      w.onerror = e => { stop(); reject(new Error(e.message || 'The test stopped.')); };
+      // no message: the worker's file didn't load
+      w.onerror = e => { stop(); clearInterval(timer); reject(new Error(e.message || 'part of it didn\'t load. Check the connection and try again.')); };
       w.postMessage({ seed: i * 1000 + 1 });
       workers.push(w);
     }
@@ -117,14 +129,17 @@ async function test() {
 
 // ---------- result ----------
 
-function finish(rates) {
-  mine = { rates, points: points(rates) };
-  const p = mine.points;
+function showPoints(p) {
   $('total').textContent = fmt(p.total);
   $('pSingle').querySelector('b').textContent = fmt(p.single);
   $('pMulti').querySelector('b').textContent = fmt(p.multi);
   $('pGpu').querySelector('b').textContent = fmt(p.gpu);
-  $('chip').textContent = `${chipName(renderer)} · ${threads} threads`;
+}
+
+function finish(rates) {
+  mine = { rates, points: points(rates) };
+  showPoints(mine.points);
+  $('chip').textContent = `${chipName(renderer)} · ${threads} ${threads === 1 ? 'thread' : 'threads'}`;
   $('rank').textContent = '';
   $('share').hidden = true;
   show('result');
@@ -153,44 +168,47 @@ async function submit(car) {
   const sent = mine;
   $('rank').textContent = 'Ranking…';
   $('resend').hidden = true;
+  moved = performance.now();
   // kept here whether or not the leaderboard can be reached
   store.set(LAST, { total: sent.points.total, car, at: Date.now() });
+  let data, why = 'Couldn\'t reach the leaderboard.';
   try {
     const res = await fetch('/api/brain?op=submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...sent.rates, renderer, threads, car }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout?.(20000),   // iPhones on iOS 15 don't have it
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    data = await res.json();
+    if (!res.ok) { why = data.error || why; throw new Error(why); }   // too many tests in an hour, say
+  } catch {
     if (sent !== mine) return;
-    // the server's points, which the card shows, in case this screen has older code
-    Object.assign(mine, { id: data.id, group: data.group, car, percentile: data.percentile, points: data.points });
-    $('total').textContent = fmt(data.points.total);
-    board = data.board;
-    rank();
-    renderBoard();
-    shareCode();
-    store.set(LAST, { total: mine.points.total, group: data.group, car, id: data.id, at: Date.now() });
-  } catch (e) {
-    if (sent !== mine) return;
-    $('rank').textContent = 'Couldn\'t reach the leaderboard. Your score stays on this screen.';
+    $('rank').textContent = `${why} Your score stays on this screen.`;
     $('resend').hidden = false;
     $('resend').onclick = () => submit(car);
+    return;
   }
+  if (sent !== mine) return;
+  // the server's points, which the card shows, in case this screen has older code
+  Object.assign(mine, { id: data.id, group: data.group, car, percentile: data.percentile, points: data.points });
+  showPoints(data.points);
+  board = data.board;
+  rank();
+  renderBoard();
+  store.set(LAST, { total: mine.points.total, group: data.group, car, id: data.id, at: Date.now() });
+  if (window.QRCode) shareCode();   // its script may not have loaded; the score still counted
 }
 
 function rank() {
-  const name = mine.car ? `Tesla ${mine.car}` : GROUPS[mine.group];
   const others = board?.groups?.[mine.group]?.n - 1;
-  $('rank').textContent = !(others > 0) ? `First score for ${name}. Bragging rights are yours.`
+  $('rank').textContent = !(others > 0) ? `First score for ${GROUPS[mine.group]}. Bragging rights are yours.`
     : mine.percentile > 0 ? `Faster than ${mine.percentile}% of ${GROUPS[mine.group]}`
     : `Slowest of the ${GROUPS[mine.group]} so far`;
 }
 
 function shareCode() {
-  const link = `${location.origin}/brain/share.html#${mine.id}`;
+  shared = mine.id;
+  const link = `${location.origin}/brain/share.html#${shared}`;
   $('qr').replaceChildren();
   new QRCode($('qr'), { text: link, width: 168, height: 168, correctLevel: QRCode.CorrectLevel.M });
   $('share').hidden = false;
@@ -199,9 +217,8 @@ function shareCode() {
 // The app runs in the hub's frame, which can't open pages; the hub opens
 // the card in its place
 $('here').addEventListener('click', () => {
-  if (!mine?.id) return;
-  if (parent !== window) parent.postMessage({ frunk: 'share', id: mine.id }, '*');
-  else location.href = `/brain/share.html#${mine.id}`;
+  if (parent !== window) parent.postMessage({ frunk: 'share', id: shared }, '*');
+  else location.href = `/brain/share.html#${shared}`;
 });
 
 // ---------- leaderboard ----------
@@ -209,9 +226,11 @@ $('here').addEventListener('click', () => {
 async function loadBoard() {
   $('boardRetry').hidden = true;
   try {
-    const res = await fetch('/api/brain?op=board', { signal: AbortSignal.timeout(20000) });
+    const res = await fetch('/api/brain?op=board', { signal: AbortSignal.timeout?.(20000) });
     if (!res.ok) throw new Error(res.status);
-    board = await res.json();
+    const loaded = await res.json();
+    if (board) return;   // a score sent meanwhile brought a newer one
+    board = loaded;
     renderBoard();
   } catch {
     if (board) return;
@@ -222,6 +241,8 @@ async function loadBoard() {
 $('boardRetry').addEventListener('click', loadBoard);
 
 function renderBoard() {
+  $('board').classList.add('loaded');
+  $('boardRetry').hidden = true;
   const rows = Object.entries(GROUPS).map(([id, name]) => ({ id, name, ...board.groups[id] })).filter(g => g.n > 0);
   const top = Math.max(...rows.map(g => g.median), 1);
   $('board').replaceChildren(...rows.map(g => {

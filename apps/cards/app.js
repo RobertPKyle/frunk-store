@@ -52,6 +52,9 @@ const savedGame = gid => {
   return st && st.v === 1 && st.game === gid && st.phase !== 'over' ? st : null;
 };
 const save = () => { if (s && id) store(gameKey(id), s); };
+// A hand's number on the score sheet. handNo counts deals, and a Euchre deal
+// that everyone passed has no row there.
+const handNumber = st => st.history.length + (['end', 'over'].includes(st.phase) ? 0 : 1);
 
 // ---------- names ----------
 
@@ -143,8 +146,9 @@ function doMove(seat, move) {
 
 // The finished trick slides off toward whoever took it
 function sweep() {
-  let over = false;
-  const done = () => { if (over) return; over = true; showing = null; advance(); };
+  // Change game may be tapped while the cards slide, and then the bots must not play on
+  const swept = showing;
+  const done = () => { if (showing !== swept) return; showing = null; advance(); };
   if (!showing || showing.kind !== 'trick' || matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
   const target = seatBox(showing.winner);
   const cards = [...document.querySelectorAll('#trick .slot .card')];
@@ -280,7 +284,7 @@ function renderScoreBtn() {
   if (teams()) top = `Us ${num(sc[0])} · Them ${num(sc[1])}`;
   else if (two()) top = `You ${sc[0]} · Leo ${sc[1]}`;
   else top = `To ${G.rules.INFO.target}, low wins`;
-  setHTML($('scoreBtn'), `<small>Hand ${s.handNo} · scores ▸</small><b>${top}</b>`);
+  setHTML($('scoreBtn'), `<small>Hand ${handNumber(s)} · scores ▸</small><b>${top}</b>`);
 }
 
 function seatSub(seat) {
@@ -637,7 +641,7 @@ function showResult() {
   const end = s.winner !== null && s.winner !== undefined;
   const note = r.note && r.note !== 'moon' ? `<p class="lead">${r.note}</p>` : '';
   setHTML($('resultBox'), `<h2>${end ? winnerTitle() : resultTitle()}</h2>`
-    + `<p class="lead">${G.rules.INFO.name} · hand ${s.handNo}${end ? ` · ${resultTitle()}` : ''}</p>${note}`
+    + `<p class="lead">${G.rules.INFO.name} · hand ${handNumber(s)}${end ? ` · ${resultTitle()}` : ''}</p>${note}`
     + `<div class="parts">${r.parts.map(partHTML).join('')}</div>`
     + historyHTML(4)
     + `<button type="button" class="big hot" data-next>${end ? 'Final scores' : 'Next hand'}</button>`);
@@ -683,7 +687,7 @@ function renderSetup() {
   $('games').innerHTML = Object.entries(GAMES).map(([gid, g]) => {
     const saved = savedGame(gid);
     const on = setup.game === gid ? ' on' : '';
-    const where = saved ? `In progress · hand ${saved.handNo}` : '';
+    const where = saved ? `In progress · hand ${handNumber(saved)}` : '';
     return `<button type="button" class="game${on}" data-game="${gid}"><span class="suits">${[...g.suits].map(ch => suitHTML(SUIT_CH.indexOf(ch))).join('')}</span>`
       + `<b>${g.rules.INFO.name}</b><small>${g.blurb}</small><span class="saved">${where}</span></button>`;
   }).join('');
@@ -702,6 +706,7 @@ function renderSetup() {
 let confirmingNew = false;
 function openSetup() {
   clearTimeout(timer);
+  showing = null;
   closeMenu();
   $('result').hidden = true;
   $('scores').hidden = true;
@@ -862,7 +867,9 @@ $('menu').addEventListener('click', e => {
   store(PREFS_KEY, prefs);
   renderMenu();
 });
-document.addEventListener('click', e => {
+// On pointerdown: by the time a click gets here the menu has drawn itself again, and
+// a tap on it would look like a tap outside
+document.addEventListener('pointerdown', e => {
   if (!$('menu').hidden && !e.target.closest('#menu, #menuBtn')) closeMenu();
 });
 addEventListener('resize', placeHand);

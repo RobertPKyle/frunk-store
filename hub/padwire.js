@@ -17,7 +17,7 @@ export async function api(op, params = {}, body, timeout = 15000) {
     : { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) };
   let res;
   try {
-    res = await fetch(`${APPS}/api/pad?${q}`, { ...init, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeout) });
+    res = await fetch(`${APPS}/api/pad?${q}`, { ...init, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout?.(timeout) });
   } catch (e) {
     throw Object.assign(new Error('network'), { status: 0 });
   }

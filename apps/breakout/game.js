@@ -110,16 +110,25 @@ resize();
 
 // The graphics chip can drop this page's drawing when memory runs short. The
 // game is saved on the way out, so a reload picks it up.
-canvas.addEventListener('webglcontextlost', e => e.preventDefault());
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();
+  if (state === 'play') setState('paused');   // no ball can be kept in play unseen
+});
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 
 // ---------- Audio ----------
 
 let audio;
+let waiting = false;   // a beep made before the sound could start
 let muted = false;
 try { muted = localStorage.getItem(SOUND_KEY) === 'off'; } catch {}
 function beep(freq, dur = 0.06, type = 'square', vol = 0.06) {
   if (!audio || muted) return;
+  // Sound can start only once the screen has been touched, which someone with
+  // a controller may not do for a whole game. One beep may wait for it: if all
+  // of them did, they would play at once.
+  if (audio.state !== 'running') { audio.resume(); if (waiting) return; }
+  waiting = audio.state !== 'running';
   const o = audio.createOscillator(), g = audio.createGain();
   o.type = type; o.frequency.value = freq;
   g.gain.setValueAtTime(vol, audio.currentTime);
@@ -327,10 +336,12 @@ const keys = new Set();
 addEventListener('keydown', e => {
   unlockAudio();
   keys.add(e.key);
-  if (e.key === ' ' || e.key === 'Enter') primaryAction();
+  if (e.repeat) return;   // a key held down is one press
+  if ((e.key === ' ' || e.key === 'Enter') && e.target.tagName !== 'BUTTON') primaryAction();   // there they press the button
   if (e.key === 'Escape' || e.key === 'p') togglePause();
 });
 addEventListener('keyup', e => keys.delete(e.key));
+addEventListener('blur', () => keys.clear());   // a key let go elsewhere isn't heard of here
 
 function toWorldX(clientX) { return (clientX - box.x) / box.s; }
 canvas.addEventListener('pointerdown', e => {
@@ -367,21 +378,28 @@ $('newBtn').addEventListener('click', e => {
 });
 
 // The car lists each controller twice: the raw device, and a "Tesla Virtual
-// Gamepad" copy with the standard layout and its own button numbers. Read one
-// pad only, the standard one when there is one. Either face button launches.
-let padPrev = { fire: false, pause: false };
+// Gamepad" copy with the standard layout and its own button numbers. Read only
+// the standard ones when there are any, all together: any phone or controller
+// can play, as in the hub. Either face button launches.
+let padPrev = null;   // until a controller shows up
 function readGamepad(dt) {
   const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
-  const pad = pads.find(p => p.mapping === 'standard') || pads[0];
-  if (!pad) return;
-  const pressed = i => !!pad.buttons[i]?.pressed;
-  const standard = pad.mapping === 'standard';
-  let dx = Math.abs(pad.axes[0]) > 0.15 ? pad.axes[0] : 0;
-  if (standard && pressed(14)) dx = -1;
-  if (standard && pressed(15)) dx = 1;
+  if (!pads.length) return;
+  const std = pads.filter(p => p.mapping === 'standard');
+  const standard = std.length > 0;
+  let dx = 0;
+  const now = { fire: false, pause: false };   // edge-triggered buttons
+  for (const pad of standard ? std : pads.slice(0, 1)) {
+    const pressed = i => !!pad.buttons[i]?.pressed;
+    if (Math.abs(pad.axes[0]) > 0.15) dx = pad.axes[0];
+    if (standard && pressed(14)) dx = -1;
+    if (standard && pressed(15)) dx = 1;
+    now.fire ||= pressed(0) || pressed(1);
+    now.pause ||= pressed(standard ? 9 : 11);
+  }
   if (dx) paddle.target = paddle.x + dx * 950 * dt;
-  // edge-triggered buttons
-  const now = { fire: pressed(0) || pressed(1), pause: pressed(standard ? 9 : 11) };
+  // down as the page opens, it's still the press that picked this game in the hub
+  padPrev ??= performance.now() < 1000 ? now : { fire: false, pause: false };
   if (now.fire && !padPrev.fire) { unlockAudio(); primaryAction(); }
   if (now.pause && !padPrev.pause) togglePause();
   padPrev = now;

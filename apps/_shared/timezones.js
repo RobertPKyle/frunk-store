@@ -2,8 +2,10 @@
 // location uses the car's own clock). Each line is a country code, the zone's
 // main city and its IANA name, from the tz database's zone.tab (public domain).
 // A place takes the zone of the nearest such city in its country, except in
-// the US, where states decide (Arizona and Idaho would otherwise pick wrong).
-// Generated once; regenerate from /usr/share/zoneinfo/zone.tab if zones change.
+// the US, Canada and Australia, where states decide (Arizona and Idaho, Calgary
+// and Québec City would otherwise pick wrong).
+// Generated once; regenerate from /usr/share/zoneinfo/zone.tab if zones change
+// (without Asia/Urumqi: all of China keeps Beijing time).
 
 const ZONES = `
 AD 42.5 1.5 Europe/Andorra
@@ -125,7 +127,6 @@ CL -53.1 -70.9 America/Punta_Arenas
 CL -27.1 -109.4 Pacific/Easter
 CM 4.0 9.7 Africa/Douala
 CN 31.2 121.5 Asia/Shanghai
-CN 43.8 87.6 Asia/Urumqi
 CO 4.6 -74.1 America/Bogota
 CR 9.9 -84.1 America/Costa_Rica
 CU 23.1 -82.4 America/Havana
@@ -424,16 +425,69 @@ YT -12.8 45.2 Indian/Mayotte
 ZA -26.2 28.0 Africa/Johannesburg
 ZM -15.4 28.3 Africa/Lusaka
 ZW -17.8 31.1 Africa/Harare
-`.trim().split('\n').map(line => {
+`;
+
+// Towns on another clock than the nearest zone city: Dunedin is closer to the
+// Chatham Islands than to Auckland, Odesa to Simferopol than to Kyiv
+const TOWNS = `
+BR -16.7 -49.3 America/Sao_Paulo
+BR -20.8 -49.4 America/Sao_Paulo
+BR -20.8 -51.7 America/Campo_Grande
+BR -22.1 -51.4 America/Sao_Paulo
+BR -23.4 -51.9 America/Sao_Paulo
+BR -25.0 -53.5 America/Sao_Paulo
+CD -5.0 18.8 Africa/Kinshasa
+CD -6.4 20.8 Africa/Lubumbashi
+CD 0.5 25.2 Africa/Lubumbashi
+CL -41.5 -72.9 America/Santiago
+ID -7.7 114.0 Asia/Jakarta
+ID -8.7 115.2 Asia/Makassar
+ID -3.3 114.6 Asia/Makassar
+ID -3.7 128.2 Asia/Jayapura
+ID 1.5 124.8 Asia/Makassar
+MX 16.8 -93.1 America/Mexico_City
+MX 18.5 -88.3 America/Cancun
+MX 20.7 -103.4 America/Mexico_City
+MX 21.5 -104.9 America/Mazatlan
+MX 24.0 -104.7 America/Monterrey
+MX 27.5 -99.5 America/Matamoros
+MX 32.5 -114.8 America/Hermosillo
+MX 32.6 -115.5 America/Tijuana
+NZ -45.9 170.5 Pacific/Auckland
+PG -4.3 152.3 Pacific/Port_Moresby
+RU 43.0 47.5 Europe/Moscow
+RU 48.5 135.1 Asia/Vladivostok
+RU 50.3 127.5 Asia/Yakutsk
+RU 51.7 39.2 Europe/Moscow
+RU 53.2 45.0 Europe/Moscow
+RU 54.7 56.0 Asia/Yekaterinburg
+RU 55.8 49.1 Europe/Moscow
+RU 55.7 52.4 Europe/Moscow
+RU 56.3 44.0 Europe/Moscow
+RU 56.9 53.2 Europe/Samara
+RU 57.8 28.3 Europe/Moscow
+RU 58.0 56.3 Asia/Yekaterinburg
+RU 61.3 73.4 Asia/Yekaterinburg
+UA 46.5 30.7 Europe/Kyiv
+UA 47.1 37.5 Europe/Kyiv
+UA 48.5 35.0 Europe/Kyiv
+XK 42.7 21.2 Europe/Belgrade
+`;
+
+const CITIES = (ZONES.trimEnd() + TOWNS).trim().split('\n').map(line => {
   const [cc, lat, lon, tz] = line.split(' ');
   return { cc, lat: +lat, lon: +lon, tz };
 });
 
-// The zone most of each state keeps. Split states (Texas's far west, Florida's
-// panhandle, parts of the Dakotas, Kentucky, Tennessee, Oregon and others) get
-// their main zone, which is an hour out in the smaller part.
+// The place search files these under the country they belong to
+const PART_OF = {
+  AS: 'US', GU: 'US', MP: 'US', PR: 'US', VI: 'US', AW: 'NL', BQ: 'NL', CW: 'NL', SX: 'NL',
+  BL: 'FR', GF: 'FR', GP: 'FR', MF: 'FR', MQ: 'FR', NC: 'FR', PF: 'FR', PM: 'FR', RE: 'FR', WF: 'FR', YT: 'FR',
+};
+
+// The zone most of each state keeps
 const E = 'America/New_York', C = 'America/Chicago', M = 'America/Denver', P = 'America/Los_Angeles';
-const US_STATES = {
+const STATES = {
   Alabama: C, Alaska: 'America/Anchorage', Arizona: 'America/Phoenix', Arkansas: C, California: P,
   Colorado: M, Connecticut: E, Delaware: E, 'District of Columbia': E, Florida: E, Georgia: E,
   Hawaii: 'Pacific/Honolulu', Idaho: 'America/Boise', Illinois: C, Indiana: 'America/Indiana/Indianapolis',
@@ -442,16 +496,53 @@ const US_STATES = {
   'New Mexico': M, 'New York': E, 'North Carolina': E, 'North Dakota': C, Ohio: E, Oklahoma: C, Oregon: P,
   Pennsylvania: E, 'Rhode Island': E, 'South Carolina': E, 'South Dakota': C, Tennessee: C, Texas: C, Utah: M,
   Vermont: E, Virginia: E, Washington: P, 'West Virginia': E, Wisconsin: C, Wyoming: M,
+
+  Alberta: 'America/Edmonton', 'British Columbia': 'America/Vancouver', Manitoba: 'America/Winnipeg',
+  'New Brunswick': 'America/Moncton', 'Newfoundland and Labrador': 'America/St_Johns', 'Northwest Territories': 'America/Edmonton',
+  'Nova Scotia': 'America/Halifax', Ontario: 'America/Toronto', 'Prince Edward Island': 'America/Halifax', Quebec: 'America/Toronto',
+  Saskatchewan: 'America/Regina', Yukon: 'America/Whitehorse',
+
+  'Australian Capital Territory': 'Australia/Sydney', 'New South Wales': 'Australia/Sydney', 'Northern Territory': 'Australia/Darwin',
+  Queensland: 'Australia/Brisbane', 'South Australia': 'Australia/Adelaide', Tasmania: 'Australia/Hobart',
+  Victoria: 'Australia/Melbourne', 'Western Australia': 'Australia/Perth',
+};
+
+// The parts of states that keep another zone, as boxes: south, north, west and
+// east edges. The first box that fits counts. They follow county lines only
+// roughly, so a few small towns by a line still come out an hour off.
+const SPLIT = {
+  Alabama: [[32.4, 32.95, -85.21, 0, E]],   // the towns by Columbus and West Point, Georgia, go by their clocks
+  Arizona: [[35.6, 36.05, -110.85, -110.2, 'America/Phoenix'], [35.2, 90, -111.35, 0, M]],   // the Navajo Nation has summer time, the Hopi inside it don't
+  Florida: [[29.9, 90, -180, -85, C], [30.6, 90, -180, -84.88, C]],
+  Idaho: [[45.5, 90, -180, 0, P]],
+  Indiana: [[41.17, 90, -180, -86.5, C], [40.73, 90, -180, -86.93, C], [0, 38.2, -180, -86.6, C], [0, 38.45, -180, -87.3, C]],
+  Kansas: [[37.7, 39.57, -180, -101.5, M]],
+  Kentucky: [[37.57, 90, -180, -86.3, C], [0, 37.57, -180, -85.8, C], [0, 37.3, -180, -85.05, C]],
+  Michigan: [[0, 46.3, -180, -87.6, C], [0, 46.65, -180, -89.4, C]],
+  Nebraska: [[0, 90, -180, -101.2, M]],
+  'North Dakota': [[0, 47.55, -180, -102, M]],
+  Oregon: [[42.4, 44.5, -118.2, 0, 'America/Boise']],
+  'South Dakota': [[0, 90, -180, -101.1, M]],
+  Tennessee: [[35.75, 90, -84.8, 0, E], [35.3, 35.75, -85.12, 0, E], [0, 35.35, -85.45, 0, E]],
+  Texas: [[0, 90, -180, -104.9, M]],
+  'British Columbia': [[0, 49.3, -116.7, -116.3, 'America/Creston'], [0, 52, -116.9, 0, 'America/Edmonton'], [50.6, 52, -117.2, 0, 'America/Edmonton'], [55, 60, -122.8, 0, 'America/Dawson_Creek']],
+  'Newfoundland and Labrador': [[51.8, 90, -180, 0, 'America/Goose_Bay']],
+  Ontario: [[0, 90, -180, -90, 'America/Winnipeg']],
+  Quebec: [[0, 48, -62.5, 0, 'America/Halifax']],   // the Magdalen Islands
+  'New South Wales': [[-33, -31, 0, 142.2, 'Australia/Broken_Hill'], [-90, 0, 157, 180, 'Australia/Lord_Howe']],
 };
 
 // -> an IANA zone name, or undefined when the country isn't known
 export function zoneFor(lat, lon, countryCode, state) {
   const cc = String(countryCode || '').toUpperCase();
-  if (cc === 'US' && US_STATES[state]) return US_STATES[state];
+  if (/^(US|CA|AU)$/.test(cc) && Object.hasOwn(STATES, state)) {
+    const part = SPLIT[state]?.find(([south, north, west, east]) => lat >= south && lat < north && lon >= west && lon < east);
+    return part ? part[4] : STATES[state];
+  }
   let best, bestD = Infinity;
   const k = Math.cos(lat * Math.PI / 180);
-  for (const z of ZONES) {
-    if (z.cc !== cc) continue;
+  for (const z of CITIES) {
+    if (z.cc !== cc && PART_OF[z.cc] !== cc) continue;
     const dLon = Math.abs(lon - z.lon) % 360;
     const d = (lat - z.lat) ** 2 + (Math.min(dLon, 360 - dLon) * k) ** 2;
     if (d < bestD) { bestD = d; best = z.tz; }

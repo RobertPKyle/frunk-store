@@ -83,12 +83,21 @@ function row(name) {
 
 // A phone on a weak signal can drop an upload. Each piece is tried up to
 // three times; the server's own refusals (expired code, too big) are final.
+// It takes so many pieces a minute, which a game folder of small files goes
+// past: the rest wait for the next minute.
 async function upload(body, set, label) {
+  let full = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       const res = await fetch(`/api/transfer?op=put&sid=${encodeURIComponent(sid)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body,
       });
+      if (res.status === 429 && full++ < 12) {
+        set('Waiting a minute');
+        await new Promise(resolve => setTimeout(resolve, 6000));
+        attempt--;
+        continue;
+      }
       if (res.status < 500 || attempt === 3) return res;
     } catch (e) {
       if (attempt === 3) throw e;

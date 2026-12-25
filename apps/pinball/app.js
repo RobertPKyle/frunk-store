@@ -94,8 +94,8 @@ function newGame() {
 
 function startGame(from = null) {
   sound.unlock();
-  game = createGame({ seed: seedParam ? +seedParam : undefined, sound: playSound, onBall: keepGame, from });
-  paused = false; overShown = false;
+  game = createGame({ seed: seedParam ? +seedParam : undefined, sound: playSound, onBall: carry => { keepGame(carry); if (!carry) recordGame(); }, from });
+  paused = false; overShown = false; menuPress = true;
   gameStart = performance.now();
   $('start').hidden = true;
   $('pause').hidden = true;
@@ -115,37 +115,42 @@ function pause(on) {
   last = performance.now();
 }
 
-function gameOver() {
-  overShown = true;
-  releaseAll();
+// The game counts the moment it ends: its sheet comes up a few seconds later,
+// and closing the app before that, or on it, doesn't lose the score
+function recordGame() {
   const secs = (performance.now() - gameStart) / 1000;
   stats.games++; stats.best = Math.max(stats.best, game.score); stats.seconds = Math.round(stats.seconds + secs);
   save(STATS_KEY, stats);
-  $('finalScore').textContent = fmt(game.score);
+  entry = null;
   const place = scores.filter(s => s.s >= game.score).length;
-  const high = game.score > 0 && place < 5;
-  $('enter').hidden = !high;
-  $('overButtons').hidden = high;
-  if (high) {
+  if (!(game.score > 0 && place < 5)) return;
+  // under the last initials used; Save puts in the ones picked
+  letters = (prefs.initials || 'AAA').padEnd(3, 'A').slice(0, 3).split('');
+  entry = { n: initials(), s: game.score, d: new Date().toISOString().slice(0, 10) };
+  scores.push(entry);
+  scores.sort((a, b) => b.s - a.s);
+  scores = scores.slice(0, 5);
+  save(SCORES_KEY, scores);
+}
+
+function gameOver() {
+  overShown = true;
+  releaseAll();
+  $('finalScore').textContent = fmt(game.score);
+  $('enter').hidden = !entry;
+  $('overButtons').hidden = !!entry;
+  if (entry) {
     playSound('highScore');
-    letters = (prefs.initials || 'AAA').padEnd(3, 'A').slice(0, 3).split('');
-    // on the list at once under the last initials used, so closing the app
-    // here doesn't lose it; Save puts in the ones picked
-    entry = { n: initials(), s: game.score, d: new Date().toISOString().slice(0, 10) };
-    scores.push(entry);
-    scores.sort((a, b) => b.s - a.s);
-    scores = scores.slice(0, 5);
-    save(SCORES_KEY, scores);
     drawInitials();
     focus($('initials').querySelector('button'));
   } else focus($('againBtn'));
-  showScores($('overScores'), high ? scores.indexOf(entry) : -1);
+  showScores($('overScores'), entry ? scores.indexOf(entry) : -1);
   $('over').hidden = false;
 }
 
 // initials: three letters, each with up and down buttons (works by touch and controller)
 let letters = ['A', 'A', 'A'];
-let entry = null;   // this game's line in the high scores
+let entry = null;   // this game's line in the high scores, if it made them
 const initials = () => letters.join('').trim() || '???';
 const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
 function drawInitials() {
@@ -208,7 +213,7 @@ $('saveName').onclick = () => {
 $('play').onclick = $('play2').onclick = newGame;
 $('continue').onclick = () => startGame(keptGame());
 $('pauseBtn').onclick = () => pause(true);
-$('resumeBtn').onclick = () => pause(false);
+$('resumeBtn').onclick = () => { pause(false); menuPress = true; };
 // next to Resume, and either gives up the ball in play
 secondTap($('restartBtn'), newGame);
 secondTap($('quitBtn'), showStart);
@@ -245,6 +250,7 @@ const input = inputSwap({
 });
 
 function helpText(mode) {
+  $('launchHint').textContent = mode === 'pad' ? 'Hold A, let go to launch' : 'Hold the right side, let go to launch';
   $('help').textContent = mode === 'pad'
     ? 'Flippers: LB and RB. Plunger: hold A. Nudge: Y. Pause: Start.'
     : 'Hold the left or right half of the table to flip. With a ball in the lane, hold the right half and let go to launch.';
@@ -316,17 +322,21 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (KEYS[e.code]) keyHeld[KEYS[e.code]] = false; });
 
 // The car lists each controller twice: the device itself, and a "Tesla Virtual
-// Gamepad" copy with the standard layout whose A and B are the other way
-// round. Buttons come only from the standard pad when there is one.
+// Gamepad" copy with the standard layout. Only the standard ones are read when
+// there are any, all together: any phone or controller can play, as in the hub.
 // (window.fakePads stands in for real pads in the end-to-end check.)
 const padWas = {};
 function readPad() {
   const pads = [...(window.fakePads || navigator.getGamepads?.() || [])].filter(Boolean);
-  const pad = pads.find(p => p.mapping === 'standard') || pads[0];
-  if (!pad) return null;
+  const std = pads.filter(p => p.mapping === 'standard');
+  const read = (std.length ? std : pads.slice(0, 1)).map(readOne);
+  if (!read.length) return null;
+  return read.reduce((all, p) => { for (const k in p) all[k] ||= p[k]; return all; });
+}
+function readOne(pad) {
   const std = pad.mapping === 'standard';
   const on = i => !!pad.buttons[i]?.pressed;
-  const swap = /tesla virtual/i.test(pad.id);
+  const swap = window.__frunkPad?.swapped?.(pad);   // where the letters A and B are
   const x = pad.axes[0] || 0, y = pad.axes[1] || 0;
   return {
     a: std ? (swap ? on(1) : on(0)) : on(0),
@@ -344,10 +354,14 @@ function readPad() {
   };
 }
 const edge = (p, name) => { const now = p[name], was = padWas[name]; padWas[name] = now; return now && !was; };
+// A press of A or B on Play or Resume is still down when the game goes on. It
+// pulls no plunger and flips no flipper: that takes a new press.
+let menuPress = false;
 
 function pollPad() {
   const p = readPad();
-  if (!p) { padHeld.left = padHeld.right = padHeld.plunger = false; return; }
+  if (!p) { padHeld.left = padHeld.right = padHeld.plunger = menuPress = false; return; }
+  if (menuPress) { menuPress = p.a || p.b; p.a = p.b = false; }
   const any = Object.values(p).some(Boolean);
   if (any) { sound.unlock(); input.auto('pad'); }
   const startEdge = edge(p, 'start'), selectEdge = edge(p, 'select'), nudgeEdge = edge(p, 'y') | edge(p, 'up');
@@ -389,10 +403,7 @@ function frame(now) {
   dmd.update(game, paused ? { title: 'PAUSED', sub: fmt(game.score) } : {});
   const waiting = game.ballWaiting() && !game.pulling();
   const lh = $('launchHint');
-  if (waiting !== !lh.hidden) {
-    lh.hidden = !waiting;
-    if (waiting) lh.textContent = input.mode === 'pad' ? 'Hold A, let go to launch' : 'Hold the right side, let go to launch';
-  }
+  if (waiting !== !lh.hidden) lh.hidden = !waiting;
 }
 function run() {
   if (running) return;

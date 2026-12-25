@@ -59,7 +59,7 @@
   #wait { font-size: 13px; color: var(--muted); white-space: nowrap; }
   .screen { position: relative; min-height: 0; min-width: 0; overflow: hidden; }
   #canvas { position: absolute; display: block; border: 0; padding: 0; background: #000; outline: none; image-rendering: pixelated; }
-  #canvas.smooth { image-rendering: auto; }
+  #canvas.smooth { image-rendering: auto !important; }   /* the engine sets pixelated on the canvas itself */
   /* focused to bring up the car's keyboard; what's typed goes to the game */
   #kbd { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
 
@@ -80,6 +80,7 @@
   /* the actions on the right */
   #tOk { right: 12px; bottom: 182px; }
   #tWeapon { right: 92px; bottom: 182px; }
+  #tYes { right: 12px; bottom: 262px; width: 60px; height: 60px; }
   #tFire { right: 12px; bottom: 98px; width: 80px; height: 80px; }
   #tOpen { right: 100px; bottom: 98px; }
   #tRun { right: 12px; bottom: 14px; }
@@ -124,8 +125,9 @@
       <tr><td>Next weapon</td><td>Top button</td><td>Weapon</td></tr>
       <tr><td>OK in menus (Enter)</td><td>Bottom button</td><td>OK</td></tr>
       <tr><td>Game menu (Esc): save, load, options</td><td>Start</td><td>Menu</td></tr>
+      <tr><td>Yes at a question (Y)</td><td>Select</td><td>Yes</td></tr>
     </table>
-    <p class="note">Keyboard brings up the car's keyboard for your name in the high scores and the game's other keys (Y to confirm, 1 to 4 for a weapon, F2 to save, F3 to load). A keyboard plugged into the car works too: arrows walk and turn, Ctrl fires, Space opens, Shift runs, Alt and the arrows strafe.</p>
+    <p class="note">Keyboard brings up the car's keyboard for your name in the high scores and the game's other keys (1 to 4 for a weapon, F2 to save, F3 to load). A keyboard plugged into the car works too: arrows walk and turn, Ctrl fires, Space opens, Shift runs, Alt and the arrows strafe.</p>
 
     <div class="legal">
       <p>Wolfenstein 3D &copy; 1992 id Software, published by Apogee Software, Ltd. This is the shareware episode (version 1.4) exactly as Apogee released it (<a href="data/1wolf14.zip">1wolf14.zip</a>, from Apogee's own FTP server as saved by the Internet Archive), whose license encourages everyone to copy and pass it around without charging, with every file included unchanged, which this app does: <a href="VENDOR.DOC" target="_blank">VENDOR.DOC</a>. frunk.store charges nothing for it. The full game is sold by Bethesda. Unofficial; not affiliated with or endorsed by id Software, Bethesda Softworks, ZeniMax Media or Apogee Software / 3D Realms.</p>
@@ -169,6 +171,7 @@
       <button type="button" id="tRight" class="arrow" data-key="right" aria-label="Right">▶</button>
       <button type="button" id="tOk" data-key="enter">OK</button>
       <button type="button" id="tWeapon" data-key="" data-weapon="1">Weapon</button>
+      <button type="button" id="tYes" data-key="y">Yes</button>
       <button type="button" id="tFire" data-key="lctrl">Fire</button>
       <button type="button" id="tOpen" data-key="space">Open</button>
       <button type="button" id="tRun" data-key="lshift">Run</button>

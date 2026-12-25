@@ -140,7 +140,8 @@ export function safeUp(s, foundations, card) {
 //   tapTarget(s, pile, i)       where a tap sends them: a pile, a list of
 //                               piles to choose from (Pyramid), or null
 //   stock(s)                    turn the stock; false if nothing happened
-//   hint(s)                     a useful move, or null when none is left
+//   hint(s)                     a useful move, or null when it finds none.
+//                               Following the hints must never go in circles
 //   safe(s)                     a card that may go up on its own, or null
 //   finish(s), ready(s)         a step of the end game, see finishes();
 //                               or solve(s), the whole of it

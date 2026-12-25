@@ -70,7 +70,11 @@ async function check({ pass }, extra = {}) {
   const who = await holderOf(pass);
   if (!who) return json({ ok: false, error: 'This screen was signed out.' });
   const now = await standing(who.mid);
-  if (!now.tier) return json({ ok: false, error: lapsed(who.mid, now) });
+  if (!now.tier) {
+    // the car forgets its pass now, so it mustn't go on counting as an open screen
+    if (who.kind === 'screen') await drop(pass);
+    return json({ ok: false, error: lapsed(who.mid, now) });
+  }
   return json({ ok: true, tier: now.tier, kind: kindOf(who.mid), ...extra });
 }
 

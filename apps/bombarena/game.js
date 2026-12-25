@@ -123,6 +123,7 @@ export function createGame(opts) {
     car.bot = seats[i].kind === 'bot' ? createBot(seats[i].level, rngFrom(Math.floor(rng() * 2 ** 32))) : null;
     car.in = { x: 0, y: 0, bomb: false };
     car.was = true;
+    if (car.bot && car.curse?.type === 'swap') car.curse.type = 'slow';   // as in curse()
     if (!car.alive) car.rim = car.human && opts.revenge !== false ? car.rim || newRim(car) : null;
   }
 
@@ -365,7 +366,7 @@ export function createGame(opts) {
     car.alive = false;
     car.outAt = g.t;
     car.by = by;
-    if (by >= 0 && by !== car.seat) { g.kos[by]++; g.cars[by].ko++; }
+    if (by >= 0 && g.cars[by].team !== car.team) { g.kos[by]++; g.cars[by].ko++; }   // not itself, nor its own side
     emit('out', car.x, car.y, { seat: car.seat, by });
     // some of what it had is up for grabs again
     const spots = [];

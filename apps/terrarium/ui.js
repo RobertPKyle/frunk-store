@@ -132,9 +132,11 @@ export function createUI(root, actions) {
   function showAway(summary) {
     if (!summary) return;
     var days = summary.days;
+    var whole = Math.round(days);
     var dayText = days < 1
       ? 'A few hours passed'
-      : (days >= 29.5 ? 'Over a month passed' : Math.round(days) + ' days passed');
+      : (days >= 29.5 ? 'Over a month passed'
+                      : whole + (whole === 1 ? ' day passed' : ' days passed'));
 
     var lines = '';
     for (var i = 0; i < summary.observations.length; i++) {

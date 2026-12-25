@@ -34,12 +34,16 @@ const SOUND = 'wagon1848.sound';
 let soundOn = true;
 try { soundOn = localStorage.getItem(SOUND) !== 'off'; } catch {}
 
-let audio = null;
+let audio = null, waiting = false;
 function bang() {
   if (!soundOn) return;
   try {
     audio ??= new AudioContext();
-    if (audio.state === 'suspended') audio.resume();
+    // Sound can start only once the screen has been touched, which someone
+    // with a controller may not do for a long time. One shot may wait for it:
+    // if all of them did, they would go off together.
+    if (audio.state === 'suspended') { audio.resume(); if (waiting) return; }
+    waiting = audio.state === 'suspended';
     const len = audio.sampleRate * 0.35;
     const buf = audio.createBuffer(1, len, audio.sampleRate);
     const d = buf.getChannelData(0);
@@ -67,7 +71,7 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
   const animals = [], bullets = [], floats = [], cover = [];
   let shot = 0, used = 0, left = SECONDS, spawnIn = 0.6, over = false, raf = 0, last = 0;
   const sight = { x: 0, y: 0, shown: false };
-  let padWasDown = true, keys = new Set();
+  let padWasDown = true, stopWasDown = true, keys = new Set();
   let aimAt = null;
 
   function size() {
@@ -76,6 +80,7 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
     W = r.width; H = r.height;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     if (!sight.x) { sight.x = W / 2; sight.y = H * 0.55; }
+    else { sight.x = Math.min(W - 10, sight.x); sight.y = Math.min(H - 70, sight.y); }   // still on the field of a smaller screen
   }
   size();
   const ro = new ResizeObserver(size);
@@ -354,18 +359,25 @@ export function startHunt({ field, region, ammo, about = 1, limit, onEnd }) {
   }
   function readPad(dt) {
     const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
-    const pad = pads.find(p => p.mapping === 'standard') || pads[0];
-    if (!pad || over) return;
-    const on = i => !!pad.buttons[i]?.pressed;
-    let [x = 0, y = 0] = pad.axes;
-    if (Math.abs(x) < 0.2) x = 0;
-    if (Math.abs(y) < 0.2) y = 0;
-    if (on(14)) x = -1; if (on(15)) x = 1; if (on(12)) y = -1; if (on(13)) y = 1;
-    if (x || y) { sight.shown = true; moveSight(x, y, dt); howTo('pad'); }
-    const trigger = on(0) || on(1) || on(7) || on(2);
+    if (!pads.length || over) return;
+    const std = pads.filter(p => p.mapping === 'standard');
+    let trigger = false, stop = false;
+    // all together: any phone or controller can hunt, as in the hub
+    for (const pad of std.length ? std : pads.slice(0, 1)) {
+      const on = i => !!pad.buttons[i]?.pressed;
+      let [x = 0, y = 0] = pad.axes;
+      if (Math.abs(x) < 0.2) x = 0;
+      if (Math.abs(y) < 0.2) y = 0;
+      if (on(14)) x = -1; if (on(15)) x = 1; if (on(12)) y = -1; if (on(13)) y = 1;
+      if (x || y) { sight.shown = true; moveSight(x, y, dt); howTo('pad'); }
+      trigger ||= on(0) || on(1) || on(7) || on(2);
+      stop ||= on(9) || on(8);
+    }
     if (trigger && !padWasDown) { sight.shown = true; fire(sight.x, sight.y); }
     padWasDown = trigger;
-    if (on(9) || on(8)) finish();
+    // let go first, as Start may be what opened the hunt
+    if (stop && !stopWasDown) finish();
+    stopWasDown = stop;
   }
 
   done.onclick = () => finish();

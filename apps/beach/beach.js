@@ -85,7 +85,8 @@ function bearing(a, b) {
 const compass = deg => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
 
 const temp = c => `${Math.round(useF ? c * 9 / 5 + 32 : c)}°${useF ? 'F' : 'C'}`;
-const height = m => (miles ? `${(m * 3.28084).toFixed(1)} ft` : `${m.toFixed(1)} m`);
+const tenths = v => (Math.round(v * 10) / 10 || 0).toFixed(1);   // a low tide a hair under zero is 0.0, not -0.0
+const height = m => (miles ? `${tenths(m * 3.28084)} ft` : `${tenths(m)} m`);
 const speed = ms => (miles ? `${Math.round(ms * 2.23694)} mph` : `${Math.round(ms * 3.6)} km/h`);
 
 function distance(km) {
@@ -102,15 +103,16 @@ function ago(seconds) {
 
 const isHere = () => /^Here\b/.test(place?.name || '');
 
-function clock(ms, zone = false) {
+function clockFormat(zone) {
   const options = { hour: 'numeric', minute: '2-digit' };
   if (place?.tz) options.timeZone = place.tz;
   if (zone) options.timeZoneName = 'short';
-  return new Date(ms).toLocaleTimeString(undefined, options);
+  return new Intl.DateTimeFormat(undefined, options);
 }
+const clock = (ms, zone = false) => clockFormat(zone).format(ms);
 
 // "CST", for saying which clock the times are on when away from the car
-const zoneName = ms => clock(ms, true).split(' ').pop();
+const zoneName = ms => clockFormat(true).formatToParts(ms).find(part => part.type === 'timeZoneName').value;
 
 // General guidance, written for this app. Not a judgement that the water is safe.
 function waterWords(c) {
@@ -130,7 +132,8 @@ function waveWords(m, seconds, from) {
 }
 
 const label = s => (s.name ? s.name.split(' - ')[0] : `Station ${s.id}`);
-const fromLine = s => `${label(s)}, ${distance(s.km)} ${compass(s.bearing)}, ${ago(s.at)}`;
+const whereLine = s => `${label(s)}, ${distance(s.km)} ${compass(s.bearing)}`;
+const fromLine = s => `${whereLine(s)}, ${ago(s.at)}`;
 
 // ---------- which station gives which number ----------
 
@@ -351,8 +354,8 @@ function render() {
   } else if (nearest.km > FAR_KM) {
     $('where').textContent = `The nearest reading is ${distance(nearest.km)} away, so this isn't your local water.`;
   } else {
-    const source = p.wind || p.air;
-    $('where').textContent = source ? `Air and wind from ${label(source)}, ${distance(source.km)} ${compass(source.bearing)}.` : '';
+    $('where').textContent = p.wind && p.wind === p.air ? `Air and wind from ${whereLine(p.wind)}.`
+      : [p.wind && `Wind from ${whereLine(p.wind)}.`, p.air && `Air from ${whereLine(p.air)}.`].filter(Boolean).join(' ');
   }
   $('pickBeach').hidden = pinned !== null || nearest.km <= FAR_KM;
 
@@ -474,14 +477,16 @@ async function loadTide(p) {
 }
 
 async function loadAlerts(p) {
-  alertsFailed = false;
-  if (!inUS(p)) return null;
+  if (!inUS(p)) return { list: null };
   try {
     const data = await fetchJson(`${ALERT_API}?point=${p.lat.toFixed(2)},${p.lon.toFixed(2)}`);
     const seen = new Set();
-    return data.features.map(f => f.properties)
-      .filter(a => BEACH_ALERT.test(a.event || '') && !seen.has(a.event) && seen.add(a.event));
-  } catch { alertsFailed = true; return null; }
+    return { list: data.features.map(f => f.properties)
+      .filter(a => BEACH_ALERT.test(a.event || '') && !seen.has(a.event) && seen.add(a.event)) };
+  } catch (e) {
+    // 400 is a point outside its area, which that box lets through near the borders
+    return { list: null, failed: e.message !== 'HTTP 400' };
+  }
 }
 
 function withPlace(raw) {
@@ -539,7 +544,8 @@ async function load() {
   });
   loadAlerts(p).then(result => {
     if (mine !== loadToken) return;
-    alerts = result;
+    alerts = result.list;
+    alertsFailed = !!result.failed;
     if (stations) render();
   });
   try {
@@ -604,9 +610,11 @@ function setPlace(p) {
 // At start, a car with no fix yet stays on the saved place. A tap on Here asks.
 function useCar(quiet) {
   if (!navigator.geolocation) { pickPlace().then(setPlace); return; }
+  const was = place;
   $('placeBtn').textContent = 'Finding this car…';
   navigator.geolocation.getCurrentPosition(
     pos => {
+      if (place !== was) return;   // another place was picked meanwhile
       const p = herePlace(pos.coords.latitude, pos.coords.longitude);
       savePlace(p);
       setPlace(p);
@@ -614,7 +622,7 @@ function useCar(quiet) {
     },
     err => {
       $('placeBtn').textContent = place?.name || 'Set location';
-      if (quiet !== true || !place) pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
+      if (place === was && (quiet !== true || !place)) pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
     },
     { timeout: 12000, maximumAge: 60_000 },
   );

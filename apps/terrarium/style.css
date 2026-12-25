@@ -24,13 +24,15 @@ html, body {
   touch-action: none;
 }
 
+/* Only what is showing takes a touch: the visible chrome and cards turn it on
+   for themselves below. A rule for every child here outranked theirs, so a
+   card that had faded out went on covering the tank, and a finger waking the
+   dimmed screen could press a button nobody could see. */
 #overlay {
   position: fixed;
   inset: 0;
   pointer-events: none;
 }
-
-#overlay > * { pointer-events: auto; }
 
 /* ---- HUD ---------------------------------------------------------------- */
 
@@ -145,8 +147,9 @@ html, body {
   color: rgba(180, 214, 232, .5);
 }
 
-/* below the credit, which stays readable while the card is up */
-.inspect { right: max(26px, env(safe-area-inset-right)); top: calc(max(24px, env(safe-area-inset-top)) + 28px); width: 290px; }
+/* below the credit, which stays readable while the card is up; the animal just
+   asked about goes over an open journal, which reaches up to it on a short screen */
+.inspect { right: max(26px, env(safe-area-inset-right)); top: calc(max(24px, env(safe-area-inset-top)) + 28px); width: 290px; z-index: 1; }
 .away    { right: max(26px, env(safe-area-inset-right)); top: calc(max(24px, env(safe-area-inset-top)) + 28px); width: 340px; }
 .journal { right: max(26px, env(safe-area-inset-right)); bottom: max(26px, env(safe-area-inset-bottom)); width: 340px; max-height: 62vh; overflow-y: auto; }
 

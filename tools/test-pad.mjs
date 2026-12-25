@@ -142,6 +142,33 @@ check('a phone put away comes back minutes later, with the code long gone; a str
   await until(async () => (await stranger.status()) === 'connected', 8000, 'let in once the code shows');
   await Promise.all([p.ctx.close(), stranger.ctx.close(), car.context().close()]);
 }),
+check('a phone that goes away keeps its controller for a minute, then the car says it left', async () => {
+  const car = await newCar(true);
+  await car.evaluate(() => {
+    window.peers = [];
+    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(...a) { super(...a); window.peers.push(this); } };
+  });
+  const outcomes = [];
+  car.on('request', r => { if (r.url().includes('op=report')) outcomes.push(JSON.parse(r.postData()).outcome); });
+  const p = await phone(await showCode(car));
+  await until(async () => (await p.status()) === 'connected', 15000, 'connected');
+  const here = async () => (await padsIn(car)).length > 0;
+  await p.send({ buttons: 1 << 13, axes: [0, 0, 0, 0] });   // a page sees a controller from its first press on
+  await until(here, 3000, 'its controller');
+  await p.send({ buttons: 0, axes: [0, 0, 0, 0] });
+  await sleep(300);
+  await putAway(p);
+  await until(() => car.evaluate(() => window.peers[0].connectionState === 'failed'), 40000, 'the browser to call the connection dead');
+  await sleep(300);
+  if (!await here()) throw new Error('its controller went with the connection');
+  await car.clock.fastForward(35e3);
+  if (!await here()) throw new Error('its controller went before the minute was over');
+  await car.clock.fastForward(12e3);
+  await until(async () => !await here(), 3000, 'its controller to go');
+  if (!/left/.test(await car.textContent('#padToast'))) throw new Error('nobody was told');
+  if (outcomes.at(-1) !== 'dropped') throw new Error(`the summary says ${outcomes.join(', ')}`);
+  await Promise.all([p.ctx.close(), car.context().close()]);
+}),
 check('a phone back in view keeps a working connection, and replaces a dead one', async () => {
   const car = await newCar();
   const p = await phone(await showCode(car));
@@ -239,13 +266,11 @@ check('Freedoom (an SDL engine) plays with the phone', async () => {
   await hold(0);
   await frame.locator('#fps').filter({ hasText: /fps/ }).waitFor({ timeout: 90000 });
   const canvas = frame.locator('#canvas');
-  const title = await canvas.screenshot();
-  // fire (the right face button: this page maps by position) opens the menu
-  // and picks New Game, the episode and the skill
-  for (let i = 0; i < 4; i++) await hold(1);
+  // the phone's A opens the menu and picks New Game, the episode and the skill
+  for (let i = 0; i < 4; i++) await hold(0);
+  await until(async () => ((await frame.locator('#player').getAttribute('data-state')) & 15) === 1, 5000, 'a level (A on the phone picks in the menus)');
   await sleep(1500);   // the screen melts into the level
   const level = await canvas.screenshot();
-  if (level.equals(title)) throw new Error('phone input did nothing');
   // left stick forward walks
   await p1.send({ buttons: 0, axes: [0, -1, 0, 0] });
   await sleep(1200);
@@ -289,6 +314,19 @@ check('Bomb Arena: two phones join by a press, in their own colors, and drive', 
   await until(() => car.isVisible('#padSheet'), 3000, "the sheet by the game's button");
   await car.click('#padClose');
   await car.context().close();
+}),
+check('a wrong digit in the middle of a typed code can be typed over', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  const p = await ctx.newPage();
+  await p.goto(`${HUB}/pad/`);
+  await p.locator('#code').focus();
+  await p.keyboard.type('124456');
+  await p.evaluate(() => document.getElementById('code').setSelectionRange(3, 3));
+  await p.keyboard.press('Backspace');
+  await p.keyboard.type('3');
+  const got = await p.inputValue('#code');
+  if (got !== '123 456') throw new Error(`124456 with its third digit changed to 3 became ${got}`);
+  await ctx.close();
 }),
 check('the real phone page: scan link, connect, thumb on A', async () => {
   const car = await newCar();
@@ -451,7 +489,8 @@ await check('a second phone is player 2, and removing it tells the phone', async
   await p2.send({ buttons: 0, axes: [0, 0, 0, 0] });
   await until(async () => (await padsIn(car)).length === 2, 5000, 'two pads');
   await car.screenshot({ path: `${shots}two-phones.png` });
-  await car.click('#padList li:nth-child(2) .pad-remove');
+  // a slow tap: the list mustn't be drawn anew under the finger as the phones' times come in
+  await car.click('#padList li:nth-child(2) .pad-remove', { delay: 1300 });
   await until(async () => (await p2.status()) === 'closed:kicked', 5000, 'kicked');
   await until(async () => (await padsIn(car)).length === 1, 5000, 'one pad again');
   // removed by mistake: the same phone scans the same code, and is in again

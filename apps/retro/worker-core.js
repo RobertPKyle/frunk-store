@@ -83,7 +83,9 @@ export function createWorkerCore(canvas, { system, worker: url, module = false, 
   function thread() {
     if (!worker) {
       worker = new Worker(url, module ? { type: 'module' } : {});
+      let runs = false;
       worker.onmessage = ({ data }) => {
+        runs = true;
         if (data.type === 'frames') { fromWorker = data; return; }
         if (data.type === 'failed') { core.failed = `stopped: ${String(data.error).slice(0, 60)}`; return; }
         if (data.type === 'detail') { core.detail = data.text; return; }
@@ -94,6 +96,14 @@ export function createWorkerCore(canvas, { system, worker: url, module = false, 
       worker.onerror = () => {
         for (const done of waiting.values()) done({ error: 'the emulator didn\'t load. Check the connection and try again.' });
         waiting.clear();
+        if (runs) return;
+        // Its files didn't load: it will never answer, and it has the canvas.
+        // The next try gets new ones.
+        worker.terminate();
+        worker = null;
+        core.canvas = canvas.cloneNode();
+        canvas.replaceWith(core.canvas);
+        canvas = core.canvas;
       };
       const screen = canvas.transferControlToOffscreen();
       worker.postMessage({ type: 'canvas', canvas: screen, count }, [screen]);

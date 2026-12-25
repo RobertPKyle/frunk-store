@@ -141,8 +141,11 @@ function moonEvents(t0, t1, lat, lon, eclipseEnd) {
   const events = [];
   const fullMoons = [];
   for (const [target, name] of PHASES) {
+    // Full moons start two months early (findEvents drops the extra ones): the
+    // ones before decide which is the Hunter's Moon and which is a blue moon
+    const start = target === 180 ? t0 - 62 * DAY : t0;
     const end = target === 180 ? Math.max(t1, eclipseEnd) : t1;
-    for (const t of rising(u => wrap(position('Moon', u).elong - target), t0, end, 6 * HOUR)) {
+    for (const t of rising(u => wrap(position('Moon', u).elong - target), start, end, 6 * HOUR)) {
       if (target === 180) fullMoons.push(t);
       if (t <= t1) events.push({ t, kind: 'moon', title: name, phase: target });
     }
@@ -165,7 +168,7 @@ function moonEvents(t0, t1, lat, lon, eclipseEnd) {
     if (lat >= 0) e.title = `Full ${special.get(e) || MOON_NAMES[d.getMonth()]} Moon`;
     if (m.dist < SUPERMOON_KM) {
       e.title += ' (supermoon)';
-      notes.push(`The Moon is close to Earth (${useMiles() ? `${(Math.round(m.dist / 1609.344 / 1000) * 1000).toLocaleString('en-US')} miles` : `${(Math.round(m.dist / 1000) * 1000).toLocaleString('en-US')} km`}), so it looks a little bigger and brighter than usual.`);
+      notes.push(`The Moon is close to Earth (${useMiles() ? `${(Math.round(m.dist / 1.609344 / 1000) * 1000).toLocaleString('en-US')} miles` : `${(Math.round(m.dist / 1000) * 1000).toLocaleString('en-US')} km`}), so it looks a little bigger and brighter than usual.`);
     }
     const sameMonth = events.find(o => o.phase === 180 && o.t < e.t && new Date(o.t).getMonth() === d.getMonth() && new Date(o.t).getFullYear() === d.getFullYear());
     if (sameMonth) { notes.push('Second full moon this month: a "blue moon".'); e.badge = 'Blue moon'; }
@@ -178,7 +181,7 @@ function moonEvents(t0, t1, lat, lon, eclipseEnd) {
     const kind = { total: 'Total lunar eclipse', partial: 'Partial lunar eclipse', penumbral: 'Penumbral lunar eclipse' }[ec.type];
     const what = {
       total: 'The whole Moon passes into Earth\'s shadow and turns a coppery red.',
-      partial: `Earth's shadow covers ${Math.round(ec.magnitude * 100)}% of the Moon at most.`,
+      partial: `Earth's shadow covers ${Math.round(ec.magnitude * 100)}% of the Moon's width at most.`,
       penumbral: 'The Moon only grazes the outer shadow. A subtle dimming that is easy to miss.',
     }[ec.type];
     events.push({ t: ec.t, kind: 'eclipse', title: kind, text: what, eclipse: ec, badge: ec.visible ? 'Visible from here' : 'Not visible from here', good: ec.visible });
@@ -265,14 +268,13 @@ const SHOWERS = [
 
 function sunAlt(t, lat, lon) { return altAz(position('Sun', t), t, lat, lon).alt; }
 
-// The night (local noon to noon) that contains t
-export function nightOf(t) {
-  const d = new Date(t);
-  if (d.getHours() < 12) d.setDate(d.getDate() - 1);
-  d.setHours(12, 0, 0, 0);
-  const start = d.getTime();
-  d.setDate(d.getDate() + 1);
-  return [start, d.getTime()];
+// The night that contains t, from noon to noon by the Sun at that longitude (to
+// the hour). The car's clock can't say it: for a place picked an ocean away, its
+// noon falls in the middle of the night there.
+export function nightOf(t, lon) {
+  const noon = (12 - Math.round(lon / 15)) * HOUR;
+  const start = Math.floor((t - noon) / DAY) * DAY + noon;
+  return [start, start + DAY];
 }
 
 function showerEvents(t0, t1, lat, lon) {
@@ -282,14 +284,17 @@ function showerEvents(t0, t1, lat, lon) {
     const f = u => { const jd = jdOf(u); return wrap(sunEclipticLongitude(jd) - 1.397 * (jd - 2451545) / 36525 - lp); };
     for (const t of rising(f, t0, t1, DAY)) {
       // Best moment of the peak night: radiant high, sky dark, Moon down or thin
-      const [n0, n1] = nightOf(t);
-      let best = null;
+      const [n0, n1] = nightOf(t, lon);
+      let best = null, rises = false;
+      const moonlit = [];
       for (let u = n0; u <= n1; u += 15 * 60_000) {
-        if (sunAlt(u, lat, lon) > -12) continue;
         const radiant = altAz({ ra, dec }, u, lat, lon).alt;
-        if (radiant <= 0) continue;
+        if (radiant > 0) rises = true;
+        if (sunAlt(u, lat, lon) > -12) continue;
         const m = position('Moon', u);
         const moonUp = altAz(m, u, lat, lon).alt > 0;
+        if (moonUp) moonlit.push(u);
+        if (radiant <= 0) continue;
         const moonFactor = moonUp ? 1 - 0.75 * m.illuminated : 1;
         const rate = zhr * Math.sin(radiant * DEG) * moonFactor;
         if (!best || rate > best.rate) best = { t: u, rate, moon: m.illuminated, moonUp };
@@ -297,14 +302,16 @@ function showerEvents(t0, t1, lat, lon) {
       const e = { t, kind: 'meteor', title: `${name} meteor shower peak`, night: [n0, n1] };
       if (!best) {
         e.badge = 'Not visible from here';
-        e.text = `${about} The radiant stays below the horizon from your latitude.`;
+        e.text = `${about} ${rises ? 'The radiant is only up in daylight or twilight where you are.' : 'The radiant stays below the horizon from your latitude.'}`;
       } else {
         const rate = Math.max(1, Math.round(best.rate));
         e.rating = rate >= 40 ? 'Great' : rate >= 15 ? 'Good' : rate >= 6 ? 'Fair' : 'Poor';
         e.badge = e.rating;
         e.good = rate >= 15;
         e.best = best.t;
-        const moonNote = best.moonUp && best.moon > 0.3 ? ` A ${Math.round(best.moon * 100)}% Moon will wash out fainter meteors.` : best.moon > 0.3 ? ' The Moon has set by then.' : ' Little moonlight to spoil it.';
+        const moonNote = best.moon <= 0.3 || !moonlit.length ? ' Little moonlight to spoil it.'
+          : best.moonUp ? ` A ${Math.round(best.moon * 100)}% Moon will wash out fainter meteors.`
+          : moonlit[0] < best.t ? ' The Moon has set by then.' : ' The Moon rises later that night.';
         e.text = `${about} Up to about ${rate} an hour from a dark site.${moonNote}`;
       }
       events.push(e);
@@ -361,7 +368,7 @@ function planetEvents(t0, t1) {
 
 // Which planets are up while the sky is dark tonight, and when they are highest
 export function tonight(now, lat, lon) {
-  const [n0, n1] = nightOf(now);
+  const [n0, n1] = nightOf(now, lon);
   const step = 10 * 60_000;
   const out = [];
   for (const name of PLANET_LIST) {

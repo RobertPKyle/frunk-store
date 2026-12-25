@@ -21,6 +21,7 @@
 <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
 <div id="add-modal" class="modal"><input type="file" id="upload-input"></div>
 <script type="module">
+import { guardSaves } from '../_shared/gamepage.js';
 import { PLAYERS } from './cart.js';
 import { getCart } from './store.js';
 
@@ -73,7 +74,12 @@ const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input.url, location.href);
   const mine = /^\/tic80\/mine\/([\w-]+)\.tic$/.exec(url.pathname);
-  if (!mine) return realFetch(input, init);
+  if (!mine) {
+    const answer = realFetch(input, init);
+    // without its cart the player stays dark and says nothing
+    if (url.pathname === `/tic80/${cart}`) answer.then(r => r.ok, () => false).then(ok => { if (!ok) fail('The game didn\'t load. Check the connection and try again.'); });
+    return answer;
+  }
   const saved = await getCart(mine[1]);
   return saved ? new Response(saved.bytes) : new Response('', { status: 404 });
 };
@@ -121,6 +127,7 @@ if (!PLAYERS.includes(player) || !/^(games|mine)\/[\w-]+\.tic$/.test(cart)) {
   window.Module = {
     canvas: document.getElementById('canvas'),
     arguments: [cart],
+    preRun: () => guardSaves(window.FS),
     // the player has downloaded and is about to run
     onRuntimeInitialized: () => parent.postMessage({ tic80: 'started' }, location.origin),
     onAbort: what => fail(/fetch|load/i.test(String(what)) ? 'The player didn\'t load. Check the connection and try again.' : `The game stopped: ${what}`),

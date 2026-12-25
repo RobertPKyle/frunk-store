@@ -185,11 +185,12 @@ new ResizeObserver(() => { if (run) fit(); }).observe($('main'));
 
 // ---------- keys ----------
 
-function sendKey(ascii, scan = 0) {
+// room: how many keys may wait; the BIOS had a buffer of 15
+function sendKey(ascii, scan = 0, room = 15) {
   if (!run) return;
   const k = run.keys;
   const w = Atomics.load(k, 0), r = Atomics.load(k, 1);
-  if (w - r >= 15) return;   // the BIOS buffer is full
+  if (w - r >= room) return;
   k[2 + (w % KEY_SLOTS)] = (ascii & 255) | (scan << 8);
   Atomics.store(k, 0, w + 1);
   Atomics.notify(k, 0);
@@ -386,33 +387,39 @@ function updatePrompt() {
 }
 
 // The name for the high scores goes in a text box (so the car's keyboard
-// comes up), then to the game as keys
+// comes up), then to the game as keys, all at once: a full name and its Enter
+// are more than the 15 keys the BIOS held
 $('line').onsubmit = e => {
   e.preventDefault();
-  for (const ch of $('lineText').value) if (ch.charCodeAt(0) < 256) sendChar(ch);
-  sendKey(13, 28);
+  for (const ch of $('lineText').value) if (ch.charCodeAt(0) < 256) sendKey(ch.charCodeAt(0), 0, KEY_SLOTS);
+  sendKey(13, 28, KEY_SLOTS);
   $('lineText').blur();
 };
 
 // ---------- controllers ----------
 
 // Buttons come only from standard-mapped pads when there are any (the car
-// shows each controller twice, raw and standard); see retro.js
+// shows each controller twice, raw and standard); see retro.js. Any of them
+// plays: a controller may stay plugged in while a phone is the one in use.
+// A and B are the buttons with those letters: 0 and 1, or 1 and 0 on a
+// controller with Nintendo's letters.
 function readPad() {
   const pads = [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean);
   const std = pads.filter(p => p.mapping === 'standard');
-  const p = (std.length ? std : pads)[0];
-  if (!p) return null;
-  const on = i => !!p.buttons[i]?.pressed;
-  const ax = p.axes;
+  if (!pads.length) return null;
   const s = { x: 0, y: 0 };
-  if (ax[0] < -0.5) s.x = -1; else if (ax[0] > 0.5) s.x = 1;
-  if (ax[1] < -0.5) s.y = -1; else if (ax[1] > 0.5) s.y = 1;
-  if (p.mapping === 'standard') {
-    if (on(12)) s.y = -1; if (on(13)) s.y = 1; if (on(14)) s.x = -1; if (on(15)) s.x = 1;
-    s.a = on(1); s.b = on(0); s.start = on(9); s.select = on(8);
-  } else {
-    s.a = on(0); s.b = on(1); s.start = on(11); s.select = on(10);
+  for (const p of std.length ? std : pads.slice(0, 1)) {
+    const on = i => !!p.buttons[i]?.pressed;
+    const ax = p.axes;
+    if (ax[0] < -0.5) s.x = -1; else if (ax[0] > 0.5) s.x = 1;
+    if (ax[1] < -0.5) s.y = -1; else if (ax[1] > 0.5) s.y = 1;
+    if (p.mapping === 'standard') {
+      const swap = window.__frunkPad?.swapped?.(p);
+      if (on(12)) s.y = -1; if (on(13)) s.y = 1; if (on(14)) s.x = -1; if (on(15)) s.x = 1;
+      s.a ||= on(swap ? 1 : 0); s.b ||= on(swap ? 0 : 1); s.start ||= on(9); s.select ||= on(8);
+    } else {
+      s.a = on(0); s.b = on(1); s.start = on(11); s.select = on(10);
+    }
   }
   return s;
 }
@@ -457,8 +464,10 @@ function frame() {
   if (t - run.checked > 150) { run.checked = t; updatePrompt(); }
 }
 
+let starting = false;   // a game is being got ready; a second tap must not start another
 async function play(game, button) {
-  if (run) return;
+  if (run || starting) return;
+  starting = true;
   button?.classList.add('busy');
   // Sound has to start inside the tap
   let audio = null;
@@ -469,6 +478,7 @@ async function play(game, button) {
     game, screen: new Uint16Array(screen), ctrl: new Int32Array(ctrl), keys: new Int32Array(keys),
     drawn: new Uint16Array(2000).fill(0xffff), checked: 0, promptSig: null, audio,
   };
+  starting = false;
   run.screen.fill(32 | 7 << 8);
   // on the screen until the game has downloaded and clears it
   [...'Loading...'].forEach((ch, i) => { run.screen[12 * 80 + 35 + i] = ch.charCodeAt(0) | 7 << 8; });

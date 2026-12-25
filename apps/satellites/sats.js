@@ -234,6 +234,7 @@ function listed() {
 function renderHero() {
   const hero = $('hero');
   if (!place) { hero.innerHTML = '<div class="k">Pick a location to see passes</div>'; return; }
+  if (!sats.length) return;   // it says the orbit data is loading, or how to try again
   const now = Date.now();
   const items = listed();
   const live = items.find(({ p }) => p.start <= now && p.end >= now);
@@ -276,7 +277,7 @@ function renderList() {
     b.setAttribute('aria-pressed', String(selected?.id === sat.id && selected?.start === p.start));
     const mins = Math.max(1, Math.round((p.end - p.start) / 60_000));
     b.innerHTML = `<span class="when">${active ? 'Now' : time(p.start)}</span><span class="name"></span><span class="alt">${Math.round(p.maxAlt)}°</span>
-      <span class="how">${dir(p.startAz)} → ${dir(p.endAz)} · ${mins} min${p.intoShadow ? ' · fades out mid-sky' : ''}</span>`;
+      <span class="how">${dir(p.startAz)} → ${dir(p.endAz)} · ${mins} min${p.fades ? ' · fades out mid-sky' : ''}</span>`;
     b.querySelector('.name').textContent = sat.name;
     b.title = sat.note;
     b.onclick = () => { selected = { id: sat.id, start: p.start }; renderList(); draw(); };
@@ -420,7 +421,7 @@ function drawSelected(v) {
   const top = [p.maxAlt, p.topAz];
   mark(p.startAlt, p.startAz, `${time(p.start)} appears`, '#7ee2a8');
   if (!near(top, [p.startAlt, p.startAz]) && !near(top, [p.endAlt, p.endAz])) mark(...top, `${time(p.top)} · ${Math.round(p.maxAlt)}° high`, '#ffe08a');
-  mark(p.endAlt, p.endAz, `${time(p.end)} ${p.intoShadow ? 'fades out' : 'sets'}`, '#ff8f7a');
+  mark(p.endAlt, p.endAz, `${time(p.end)} ${p.fades ? 'fades out' : 'sets'}`, '#ff8f7a');
 }
 
 function drawLive(v, now, sunAlt, s) {
@@ -500,7 +501,7 @@ function setPlace(p) {
   $('placeBtn').textContent = p.name;
   selected = null;
   compute();
-  draw();
+  renderList();   // the last place's passes go right away, not when the new ones arrive
 }
 $('placeBtn').onclick = () => pickPlace().then(setPlace);
 $('refreshBtn').onclick = () => loadData(true);
@@ -513,7 +514,8 @@ setInterval(() => { if (place && sats.length && !document.hidden) draw(); }, 200
 setInterval(() => {
   if (!place || !sats.length || document.hidden) return;
   updateFooter();
-  if (!computing && Date.now() - computedAt > 6 * HOUR) compute();
+  // Left open for hours: new passes, and new orbit data when it's due
+  if (!computing && Date.now() - computedAt > 6 * HOUR) { compute(); loadData(); }
   else renderList();
 }, 30_000);
 

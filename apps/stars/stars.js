@@ -325,7 +325,8 @@ function showTip(x, y) {
   clearTimeout(tipTimer);
   if (!best) { tip.hidden = true; return; }
   const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-  tip.textContent = `${best.label} · ${Math.round(best.alt)}° up, ${dirs[Math.round(best.az / 45) % 8]}`;
+  // the Sun and Moon are drawn until they're a degree below the horizon
+  tip.textContent = `${best.label} · ${Math.max(0, Math.round(best.alt))}° up, ${dirs[Math.round(best.az / 45) % 8]}`;
   tip.style.left = `${best.x}px`;
   tip.style.top = `${best.y}px`;
   tip.hidden = false;

@@ -9,7 +9,7 @@ import { padMenu, secondTap } from '../_shared/gamepage.js';
 import { phonePanel } from '../_shared/phone.js';
 import { sealPieces, toBase64Url } from '../_shared/transfer.js';
 import { MAX_BACKUP, backupName, pack, readBackup, unpack, writeBackup } from './backup.js';
-import { MEMBER, NAMES, NOTES, REMOVED, cacheKind, idbRule, localKind } from './map.js';
+import { MEMBER, NAMES, NOTES, OLD_BACKUPS, REMOVED, cacheKind, idbRule, localKind } from './map.js';
 
 const $ = id => document.getElementById(id);
 const KINDS = ['save', 'own', 'data'];
@@ -52,15 +52,32 @@ function sizeOf(v, depth = 0) {
 const req = r => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
 const done = tx => new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = tx.onabort = () => reject(tx.error); });
 
-function openDb(name) {
+// A database that's to be deleted while a game in another tab has it open is
+// deleted once that tab closes. Until then it answers nobody, and waiting for
+// it would hold up this page for good: it's left alone. Holds its name, and
+// whether it's known to be cleared (or only didn't answer in time).
+const leaving = new Map();
+function opened(r, name) {
   return new Promise((resolve, reject) => {
-    const r = indexedDB.open(name);
-    // only names indexedDB.databases() gave are opened, so this is one that vanished
-    r.onupgradeneeded = () => { r.transaction.abort(); };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-    r.onblocked = () => reject(new Error('blocked'));
+    let late = false;
+    const timer = setTimeout(() => { late = true; leaving.set(name, false); reject(new Error('in use')); }, 10000);
+    r.onsuccess = () => {
+      clearTimeout(timer);
+      if (!late) return resolve(r.result);
+      leaving.delete(name);
+      r.result.close();
+    };
+    r.onerror = () => { clearTimeout(timer); leaving.delete(name); reject(r.error); };
+    r.onblocked = () => { clearTimeout(timer); reject(new Error('blocked')); };
   });
+}
+
+function openDb(name) {
+  if (leaving.has(name)) return Promise.reject(new Error('in use'));
+  const r = indexedDB.open(name);
+  // only names indexedDB.databases() gave are opened, so this is one that vanished
+  r.onupgradeneeded = () => { r.transaction.abort(); };
+  return opened(r, name);
 }
 
 // ---------- looking through storage ----------
@@ -173,12 +190,18 @@ async function scanCaches() {
 }
 
 let scanning = null;
+let unread = false;   // something that's stored couldn't be read, so it's missing here and in a backup
 async function scan() {
   apps = new Map();
+  unread = false;
   try { scanLocal(); } catch {}
   const dbs = (await indexedDB.databases?.().catch(() => [])) || [];
   for (const { name } of dbs) {
-    try { await scanDb(name); } catch (e) { console.warn('My Data: couldn\'t read', name, e); }
+    try { await scanDb(name); } catch (e) {
+      // nothing is missing when it's known to be cleared, or was deleted just now
+      if (!leaving.get(name) && e?.name !== 'AbortError') unread = true;
+      console.warn('My Data: couldn\'t read', name, e);
+    }
   }
   try { await scanCaches(); } catch {}
 }
@@ -229,7 +252,8 @@ async function render() {
     i.title = `${k}: ${size(sum[k])}`;
     return i;
   }));
-  $('status').textContent = rows.length ? '' : 'Nothing stored yet. Apps keep saves and downloads here as you use them.';
+  $('status').textContent = unread ? 'Some of what\'s stored couldn\'t be read. Another tab may be using it.'
+    : rows.length ? '' : 'Nothing stored yet. Apps keep saves and downloads here as you use them.';
   $('list').replaceChildren(...rows.map(a => {
     const row = document.createElement('div');
     row.className = 'row';
@@ -277,8 +301,8 @@ async function clearItems(items) {
   // A database that's being cleared of every record is deleted in one step,
   // which also gives its room back; a shared one loses only these records.
   // Worked out first: coming back to the tab starts the list over.
-  const leaving = new Map();
-  for (const a of apps.values()) for (const it of a.items) if (it.where === 'idb' && !items.includes(it)) leaving.set(it.db, true);
+  const staying = new Set();
+  for (const a of apps.values()) for (const it of a.items) if (it.where === 'idb' && !items.includes(it)) staying.add(it.db);
   for (const it of items) {
     if (it.where === 'local') localStorage.removeItem(it.key);
     else if (it.where === 'cache') {
@@ -290,14 +314,14 @@ async function clearItems(items) {
       byStore.get(g).keys.push(...it.keys);
     }
   }
-  for (const { db } of byStore.values()) if (!leaving.has(db)) whole.add(db);
+  for (const { db } of byStore.values()) if (!staying.has(db)) whole.add(db);
   for (const name of whole) {
     await new Promise((resolve, reject) => {
       const r = indexedDB.deleteDatabase(name);
-      r.onsuccess = resolve;
-      r.onerror = () => reject(r.error);
+      r.onsuccess = () => { leaving.delete(name); resolve(); };
+      r.onerror = () => { leaving.delete(name); reject(r.error); };
       // another tab with the app open: it's deleted once that closes
-      r.onblocked = resolve;
+      r.onblocked = () => { leaving.set(name, true); resolve(); };
     });
   }
   const parts = [...byStore.values()].filter(p => !whole.has(p.db) && p.store);
@@ -385,18 +409,19 @@ async function gatherSaves() {
     try {
       for (const app of new Set(parts.map(p => p.app))) {
         const entry = { name, version: db.version, stores: [] };
-        for (const p of parts.filter(p => p.app === app)) {
-          const tx = db.transaction(p.store);
-          const s = tx.objectStore(p.store);
+        // stores without saves go in too, empty: a restore may have to make the
+        // database, and an app can't use one that lacks a store
+        for (const store of db.objectStoreNames) {
+          const s = db.transaction(store).objectStore(store);
           const records = [];
-          for (const k of p.keys) {
+          for (const k of parts.filter(p => p.app === app && p.store === store).flatMap(p => p.keys)) {
             const v = await req(s.get(k));
             if (v !== undefined) records.push([k, v]);
           }
           const packed = [];
           for (const [k, v] of records) packed.push([await pack(k), await pack(v)]);
           entry.stores.push({
-            name: p.store, keyPath: s.keyPath, autoIncrement: s.autoIncrement,
+            name: store, keyPath: s.keyPath, autoIncrement: s.autoIncrement,
             indexes: [...s.indexNames].map(n => { const i = s.index(n); return { name: n, keyPath: i.keyPath, unique: i.unique, multiEntry: i.multiEntry }; }),
             records: packed,
           });
@@ -414,14 +439,15 @@ const backup = { session: null, timer: 0, gen: 0 };
 
 async function api(op, params = {}, method = 'GET', body) {
   const q = new URLSearchParams({ op, ...params });
-  return fetch(`/api/transfer?${q}`, { method, body, cache: 'no-store', signal: AbortSignal.timeout(30000) });
+  // a piece of the backup is 2 MB: at 400 kbit/s that takes 40 seconds
+  return fetch(`/api/transfer?${q}`, { method, body, cache: 'no-store', signal: AbortSignal.timeout(body ? 180000 : 30000) });
 }
 
 // A piece that doesn't arrive on a weak signal is sent again a couple of times
-async function offer(sid, token, piece) {
+async function offer(sid, token, i, piece) {
   for (let attempt = 1; ; attempt++) {
     try {
-      const res = await api('offer', { sid, token }, 'POST', piece);
+      const res = await api('offer', { sid, token, i }, 'POST', piece);
       if (res.ok) return;
       if (res.status < 500 || attempt === 3) throw Object.assign(new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`), { final: true });
     } catch (e) {
@@ -440,6 +466,7 @@ async function startBackup() {
   status('Packing your saves…');
   try {
     const saves = await gatherSaves();
+    const missing = unread ? ' Some saves couldn\'t be read and aren\'t in it: close other tabs with frunk.store apps, then back up again.' : '';
     const count = Object.keys(saves).length;
     if (!count) { status('There are no saves to back up yet.'); return; }
     const bytes = await writeBackup(saves);
@@ -456,7 +483,7 @@ async function startBackup() {
     for (let i = 0; i < pieces.length; i++) {
       if (gen !== backup.gen) return;
       if (pieces.length > 1) status(`Sending ${Math.round(100 * i / pieces.length)}%…`);
-      await offer(session.sid, session.token, pieces[i]);
+      await offer(session.sid, session.token, i + 1, pieces[i]);
     }
     if (gen !== backup.gen) return;
     const link = `${location.origin}/mydata/phone.html#${session.sid}.${toBase64Url(raw)}`;
@@ -464,7 +491,7 @@ async function startBackup() {
     const a = Object.assign(document.createElement('a'), { href: link, target: '_blank', rel: 'noopener' });
     $('backupQr').append(a);
     new QRCode(a, { text: link, width: 216, height: 216, correctLevel: QRCode.CorrectLevel.M });
-    status(`Ready: ${size(bytes.length)} of saves from ${count} app${count === 1 ? '' : 's'}. Waiting for your phone…`);
+    status(`Ready: ${size(bytes.length)} of saves from ${count} app${count === 1 ? '' : 's'}. Waiting for your phone…${missing}`);
     clearInterval(backup.timer);
     backup.timer = setInterval(async () => {
       if (document.hidden || gen !== backup.gen) return;
@@ -472,7 +499,7 @@ async function startBackup() {
         const r = await api('poll', { sid: session.sid });
         if (r.status === 410) { clearInterval(backup.timer); $('backupQr').replaceChildren(); status('The code expired.'); $('backupAgain').textContent = 'Show a new code'; $('backupAgain').hidden = false; return; }
         const { got } = await r.json();
-        if (got) { clearInterval(backup.timer); status('Your phone has the backup. Save the file there, then tap Done.'); }
+        if (got) { clearInterval(backup.timer); status(`Your phone has the backup. Save the file there, then tap Done.${missing}`); }
       } catch {}
     }, 2500);
   } catch (e) {
@@ -508,10 +535,9 @@ const phone = phonePanel({
     if (!b) return null;
     pending = b;
     const n = Object.keys(b.apps).length;
-    $('transferStatus').textContent = 'Got it. Tap Done to see what\'s in it.';
     return `Backup from ${new Date(b.made).toLocaleString()}: ${n} app${n === 1 ? '' : 's'}`;
   },
-  onSaved() {},
+  onSaved() { if (pending) $('transferStatus').textContent = 'Got it. Tap Done to see what\'s in it.'; },
   onClose() { if (pending) showRestore(); },
   notPlayable: () => 'not a frunk.store backup',
 });
@@ -545,20 +571,18 @@ function showRestore() {
 // Opens a database for restoring: an existing one as it is, a missing one
 // made with the version and stores it had (emscripten opens its own at 21)
 function openForRestore(entry, exists) {
-  return new Promise((resolve, reject) => {
-    const r = exists ? indexedDB.open(entry.name) : indexedDB.open(entry.name, entry.version || 1);
-    r.onupgradeneeded = () => {
-      const db = r.result;
-      for (const s of entry.stores) {
-        if (db.objectStoreNames.contains(s.name)) continue;
-        const store = db.createObjectStore(s.name, { keyPath: s.keyPath ?? undefined, autoIncrement: !!s.autoIncrement });
-        for (const i of s.indexes || []) store.createIndex(i.name, i.keyPath, { unique: i.unique, multiEntry: i.multiEntry });
-      }
-    };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-    r.onblocked = () => reject(new Error('blocked'));
-  });
+  if (leaving.has(entry.name)) return Promise.reject(new Error('in use'));
+  const r = exists ? indexedDB.open(entry.name) : indexedDB.open(entry.name, entry.version || 1);
+  r.onupgradeneeded = () => {
+    const db = r.result;
+    for (const s of entry.stores) {
+      if (db.objectStoreNames.contains(s.name)) continue;
+      const store = db.createObjectStore(s.name, { keyPath: s.keyPath ?? undefined, autoIncrement: !!s.autoIncrement });
+      for (const i of s.indexes || []) store.createIndex(i.name, i.keyPath, { unique: i.unique, multiEntry: i.multiEntry });
+    }
+    for (const [name, keyPath] of OLD_BACKUPS[entry.name] || []) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath });
+  };
+  return opened(r, entry.name);
 }
 
 export async function restore(b) {
@@ -598,7 +622,9 @@ $('restoreGo').onclick = async () => {
     const n = Object.keys(b.apps).length;
     message('Saves restored', `Saves for ${n} app${n === 1 ? '' : 's'} are back. Open an app to carry on where you left off.${skipped ? ` ${skipped} saved file${skipped === 1 ? '' : 's'} didn't fit this version of their app and were left out.` : ''}`);
   } catch (e) {
-    message('Couldn\'t restore', `${e?.message || e}. Close other tabs with frunk.store apps open and try again.`);
+    message('Couldn\'t restore', e?.name === 'QuotaExceededError'
+      ? 'The storage on this screen is full. Clear some downloaded data, then restore again.'
+      : `${e?.message || e}. Close other tabs with frunk.store apps open and try again.`);
   }
   await refresh();
 };

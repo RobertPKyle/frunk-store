@@ -22,7 +22,7 @@
 
 import { MidiPlayer } from './midi.js';
 import { mbOf, wasmProgress } from '../_shared/engine.js';
-import { fetchChunks, fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
+import { UNREAD, fetchChunks, fetchPackage, loadSaves, padMenu, reason } from '../_shared/gamepage.js';
 import { memberGate } from '../_shared/members.js';
 
 await memberGate('openttd');
@@ -151,13 +151,15 @@ function loading(title, text, part) {
   $('loadBar').style.width = `${Math.round(100 * part)}%`;
 }
 
-// Downloads the base sets, gzipped, with progress; keeps them for next time
-const memoryOnly = new Map();
-async function downloadSets() {
+// Gets the base sets, from IndexedDB or downloaded (gzipped, with progress)
+// and kept for next time. A stored one that the browser can't read any more,
+// as after a power cut, is downloaded again.
+const sets = new Map();   // name -> its tar
+async function loadSets() {
   let got = 0;
-  const have = new Set(await fileIds());
   for (const [name, size, gz] of SETS) {
-    if (have.has(name)) { got += gz; continue; }
+    const kept = (await getFile(name).catch(() => null))?.data;
+    if (kept?.length === size) { sets.set(name, kept); got += gz; continue; }
     const chunks = await fetchChunks(`data/${name}.tar.gz`, n => {
       got += n;
       loading('OpenTTD', `Downloading ${mb(got)} of ${mb(download)}…`, 0.9 * got / download);
@@ -166,7 +168,8 @@ async function downloadSets() {
     const data = new Uint8Array(await new Response(new Blob(chunks).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     if (data.length !== size) throw new Error('the download was damaged');
     navigator.storage?.persist?.().catch(() => {});
-    await putFile({ id: name, size, data }).catch(() => { memoryOnly.set(name, data); });   // full storage: play anyway, download again next time
+    sets.set(name, data);
+    await putFile({ id: name, size, data }).catch(() => {});   // full storage: play anyway, download again next time
   }
 }
 
@@ -241,6 +244,8 @@ async function boot(resume) {
     SDL2: audio ? { audioContext: audio } : {},
     print: keep,
     printErr: keep,
+    // after each copy of the game's folder to IndexedDB
+    onSync: err => { if (err && !document.hidden) hint('Couldn\'t save the game: this screen\'s storage may be full', 8000); },
     onExit: () => leave(),
     onAbort: () => failed(`OpenTTD stopped: ${log.slice(-3).join(' ') || 'an error'}`),
     onOpenUrl: openUrl,
@@ -256,11 +261,11 @@ async function boot(resume) {
   ottd = module;
   window.ottd = module;   // for checks
   const FS = module.FS;
+  // The engine has read its saved folder by now, but doesn't say if that failed
+  if (!await loadSaves(FS, HOME)) hint(UNREAD, 8000);
   // The base sets, unpacked where the game looks (not in its saved folder)
   for (const [name] of SETS) {
-    const tar = memoryOnly.get(name) || (await getFile(name))?.data;
-    if (!tar) throw new Error('a game file is missing; try again');
-    for (const [path, bytes] of untar(tar)) {
+    for (const [path, bytes] of untar(sets.get(name))) {
       FS.mkdirTree(`/baseset/${path.slice(0, path.lastIndexOf('/'))}`);
       FS.writeFile(`/baseset/${path}`, bytes, { canOwn: true });
     }
@@ -304,7 +309,7 @@ async function play(btn, resume) {
   if (audio && !settings.get('sound', true)) audio.suspend();
   try {
     loading('OpenTTD', 'Loading…', 0);
-    await downloadSets();
+    await loadSets();
     await boot(resume);
   } catch (e) {
     // The engine is up and can't start again within this page, so the

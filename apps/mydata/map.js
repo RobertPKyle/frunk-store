@@ -61,9 +61,12 @@ const LOCAL = [
   [/^frunk\.pinball\./, () => ['pinball', 'save']],             // prefs, scores, stats
   [/^frunk\.bombarena\./, () => ['bombarena', 'save']],         // prefs, stats
   [/^campfire\./, () => ['fireplace', 'save']],
-  [/^sats\./, () => ['satellites', 'save']],
+  [/^sats\.settings$/, () => ['satellites', 'save']],
+  [/^sats\./, () => ['satellites', 'data']],                      // orbits, fetched again
   [/^tesla\.terrarium/, () => ['terrarium', 'save']],
   [/^wagon1848\./, () => ['wagon', 'save']],
+  [/^_ARCADE_ROGUEROGUE$/, () => ['roguerogue', 'save']],          // upstream's name for its high scores
+  [/^anonId$/, () => ['billiards', 'save']],                       // the engine's made-up player number
   [/^(gamepadConfig|keys|jsnes_debug)$/, () => ['retro', 'save']], // the NES core's own settings
 ];
 
@@ -107,12 +110,14 @@ const IDB = {
   // IDBFS folders
   '/save': (s, k) => {
     // shared: the DOS games under /save/<id>, Arena and Daggerfall under
-    // /save/arena and /save/daggerfall, Prince of Persia's files at the top
-    const sub = String(k).split('/')[2] || '';
+    // /save/arena and /save/daggerfall, Prince of Persia's files at the top.
+    // No key: it's empty, as a DOS game that was left before it saved leaves it
+    const sub = String(k).split('/')[2];
+    if (!sub) return ['shared', 'data'];
     return [DOS.includes(sub) ? sub : sub === 'arena' || sub === 'daggerfall' ? 'elderscrolls' : 'pop', 'save'];
   },
-  // mGBA: a game sits in /data/games only while it loads
-  '/data': (s, k) => ['retro', String(k).startsWith('/data/games') ? 'own' : 'save'],
+  // mGBA: a game sits in /data/games only while it loads (the folder itself always stays)
+  '/data': (s, k) => ['retro', String(k).startsWith('/data/games/') ? 'own' : 'save'],
   '/autosave': one('retro', 'save'),
   '/mame': one('arcade', 'save'),
   '/doom': one('doom', 'save'),
@@ -128,6 +133,18 @@ const IDB = {
   '/home/web_user/.config/vanilla-conquer': one('cnc', 'save'),
   '/home/web_user/.local/share/supertux2': one('supertux', 'save'),
   '/home/web_user/.openttd': one('openttd', 'save'),
+  // Emscripten's own download cache, made (and left empty) by the DOS games and TIC-80
+  emscripten_filesystem: one('shared', 'data'),
+};
+
+// Backups made before 26 December 2026 leave out the stores that hold no saves.
+// An app whose database lacks one of its stores can't run, so a database made
+// from such a backup gets these: [store, key path].
+export const OLD_BACKUPS = {
+  text: [['games', 'id']],
+  quake: [['files', 'id']],
+  duke3d: [['files', 'id']],
+  openarena: [['files', 'name']],
 };
 
 // -> (store, key) -> [app, kind], or null for a database no app here claims
@@ -137,10 +154,11 @@ export const idbRule = name => Object.hasOwn(IDB, name) ? IDB[name] : null;
 
 // The apps' service worker (apps/sw.js) keeps every app's files in one cache;
 // the first folder of the path says whose they are. They download again.
-// App icons count as shared: this list shows them all, which caches them.
+// App icons count as shared: this list shows them all, which caches them. So
+// does the QR code maker, which sits in Car Benchmark's folder.
 export function cacheKind(url) {
   const path = new URL(url).pathname;
   const id = path.split('/')[1];
-  if (path === `/${id}/icon.svg`) return ['shared', 'data'];
+  if (path === `/${id}/icon.svg` || path === '/probe/qrcode.min.js') return ['shared', 'data'];
   return [id in NAMES && id !== 'other' ? id : 'shared', 'data'];
 }

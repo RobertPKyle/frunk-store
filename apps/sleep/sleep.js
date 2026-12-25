@@ -176,12 +176,16 @@ async function tickTimer() {
     await amb.fadeTo(0, left / 1000);
     if (!fading) return; // the user tapped something during the fade
     amb.stopAll();
-    await amb.fadeTo(1, 0.01);
-    fading = false;
     timerEnd = 0;
     renderTiles();
     updateWakeLock();
     $('countdown').textContent = '';
+    // The sounds take a moment to die away. Until then the mix stays silent,
+    // or they would come back at full level and wake whoever just fell asleep.
+    await new Promise(r => setTimeout(r, 1600));
+    if (!fading) return; // tapped again, which already brought the mix back up
+    amb.fadeTo(1, 0.01);
+    fading = false;
   }
 }
 

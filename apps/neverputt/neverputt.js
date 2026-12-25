@@ -6,7 +6,7 @@
 // keeps its settings in /neverball, mounted from IndexedDB (IDBFS, written
 // back as files change). Sound goes through audio.js.
 
-import { fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
+import { fetchPackage, guardSaves, padMenu, reason } from '../_shared/gamepage.js';
 import { mbOf } from '../_shared/engine.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { memberGate } from '../_shared/members.js';
@@ -33,6 +33,7 @@ const NO_LOAD = 'Couldn\'t load the game. Check the connection and try again.';
 function failed(text, title) {
   if (title) $('failedTitle').textContent = title;
   running = false;
+  audioContext()?.close().catch(() => {});   // the engine may run on behind this, and its sound with it
   $('loading').hidden = true;
   $('failedText').textContent = text;
   $('failed').hidden = false;
@@ -202,11 +203,10 @@ async function play() {
     });
     const FS = game.FS;
     FS.mkdir(USER);
+    // autoPersist writes as soon as a file changes, the stored ones that come in too
+    guardSaves(FS);
     FS.mount(game.IDBFS, { autoPersist: true }, USER);
-    await new Promise(resolve => FS.syncfs(true, err => {
-      if (err) console.warn('loading settings failed', err);
-      resolve();
-    }));
+    await new Promise(resolve => FS.syncfs(true, resolve));
     window.neverputtQuit = () => location.reload();
     running = true;
     engineStart = performance.now();

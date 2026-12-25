@@ -21,9 +21,9 @@
 // The engine can't be restarted within a page, so leaving the game reloads it.
 
 import { mbOf } from '../_shared/engine.js';
-import { fetchPackage, padMenu, reason } from '../_shared/gamepage.js';
+import { UNREAD, UNSAVED, fetchBlock, fetchPackage, loadSaves, padMenu, reason } from '../_shared/gamepage.js';
 import { phonePanel } from '../_shared/phone.js';
-import { MAX_HEROES_FILE, heroesPath, isZip, unzipAll } from '../_shared/roms.js';
+import { MAX_HEROES_FILE, cutAgg, heroesPath, isZip, unzipAll } from '../_shared/roms.js';
 import { memberGate } from '../_shared/members.js';
 
 await memberGate('fheroes2');
@@ -82,11 +82,14 @@ async function fileSizes() {
 
 // ---------- adding files ----------
 
+let lastSkip = '';
+
 // Saves one of the player's files where it goes; returns what it is, or
 // null when it isn't a file of the game
 async function saveFile(name, bytes) {
   const path = heroesPath(name);
   if (!path || !bytes.length) return null;
+  if (cutAgg(name, bytes)) { lastSkip = 'only part of the file: copy it again'; return null; }
   await putFile({ path, size: bytes.length, added: Date.now(), data: bytes });
   return path;
 }
@@ -115,15 +118,17 @@ async function addFile(name, bytes) {
 async function addFiles(files) {
   const msg = $('addMsg');
   msg.textContent = 'Adding…';
+  let unsaved = false;
   const added = [];
   const skipped = [];
   for (const file of files) {
+    lastSkip = '';
     try {
       const what = file.size <= MAX_HEROES_FILE * 4 && await addFile(file.name, new Uint8Array(await file.arrayBuffer()));
-      if (what) added.push(what); else skipped.push(file.name);
-    } catch { skipped.push(file.name); }
+      if (what) added.push(what); else skipped.push(lastSkip ? `${file.name} (${lastSkip})` : file.name);
+    } catch { unsaved = true; skipped.push(`${file.name} (${UNSAVED})`); }
   }
-  msg.textContent = (added.length ? `Added ${added.join('; ')}.` : 'No Heroes II files found there.') +
+  msg.textContent = (added.length ? `Added ${added.join('; ')}.` : unsaved ? 'Nothing was added.' : 'No Heroes II files found there.') +
     (skipped.length ? ` Skipped: ${skipped.join(', ')}.` : '');
   renderFiles();
 }
@@ -142,9 +147,9 @@ function ownGames(then) {
 
 const phone = phonePanel({
   app: 'fheroes2',
-  save: addFile,
+  save: (name, bytes) => { lastSkip = ''; return addFile(name, bytes); },
   onSaved: renderFiles,
-  notPlayable: () => 'not a Heroes II file this uses',
+  notPlayable: () => lastSkip || 'not a Heroes II file this uses',
 });
 
 $('fromPhone').onclick = () => ownGames(phone.show);
@@ -253,7 +258,7 @@ async function play(btn) {
   btn?.classList.add('busy');
   // Made inside the tap, so the browser lets it play
   try { audio = new AudioContext(); audio.onstatechange = showSound; } catch { audio = null; }
-  if (audio && !settings.get('sound', true)) audio.suspend();
+  if (audio) holdSound(audio);
   try {
     loading('fheroes2', 'Loading your game files…', 0.02);
     const files = await allFiles();
@@ -276,9 +281,13 @@ async function play(btn) {
 $('playBtn').onclick = () => play($('playBtn'));
 
 async function boot(files) {
-  // Ahead of the engine, which would hang if its own download of this dropped
+  // Ahead of the engine, which would hang if its own download of these
+  // dropped. It finds its code in the cache then.
   loading('fheroes2', 'Downloading the engine…', 0.05);
-  let pack = await fetchPackage('engine/fheroes2.data', (got, total) => loading('fheroes2', `Downloading the engine… ${mbOf(got, total)}`, 0.05 + 0.85 * got / total));
+  let [pack] = await Promise.all([
+    fetchPackage('engine/fheroes2.data', (got, total) => loading('fheroes2', `Downloading the engine… ${mbOf(got, total)}`, 0.05 + 0.85 * got / total)),
+    fetchBlock('engine/fheroes2.wasm'),
+  ]);
   loading('fheroes2', 'Starting…', 0.92);
   return new Promise((resolve, reject) => {
     // The engine's settings, read when its script runs (see the header)
@@ -300,9 +309,17 @@ async function boot(files) {
         }
         files.length = 0;
         FS.mkdir(HOME);
-        FS.mount(IDBFS, {}, HOME);
-        FS.syncfs(true, err => {
-          if (err) console.warn('fheroes2: saves not read', err);
+        // The game copies its saves to IndexedDB by itself; when that fails,
+        // only the browser's console would hear of it
+        FS.mount({
+          ...IDBFS,
+          syncfs: (mount, load, done) => IDBFS.syncfs(mount, load, err => {
+            if (err && !load && !document.hidden) hint('Couldn\'t save the game: this screen\'s storage may be full', 8000);
+            done(err);
+          }),
+        }, {}, HOME);
+        loadSaves(FS, HOME).then(ok => {
+          if (!ok) hint(UNREAD, 8000);
           const cfg = `${HOME}/.fheroes2/fheroes2.cfg`;
           if (!exists(cfg)) {
             FS.mkdirTree(`${HOME}/.fheroes2`);
@@ -381,6 +398,14 @@ function hint(text, ms = 4000) {
 
 // ---------- sound ----------
 
+// As a game starts, SDL resumes a sound context that it finds suspended. This
+// one stays suspended while the sound is off or the page is out of sight.
+function holdSound(context) {
+  const resume = context.resume;
+  context.resume = () => (settings.get('sound', true) && !document.hidden ? resume.call(context) : Promise.resolve());
+  if (!settings.get('sound', true)) context.suspend();
+}
+
 // The browser may hold the sound back until a tap (a game started from a
 // controller, say); any tap then starts it, and the button says so
 const soundBlocked = () => settings.get('sound', true) && audio && audio.state !== 'running' && !document.hidden;
@@ -402,9 +427,9 @@ $('soundBtn').onclick = () => {
 // ---------- leaving ----------
 
 // Save, and stop the sound, while the screen is off or another app is
-// showing
+// showing (the sound also while the game still loads, or its music would
+// start out of sight)
 document.addEventListener('visibilitychange', () => {
-  if (!running) return;
   if (document.hidden) {
     audio?.suspend();
     syncHome();

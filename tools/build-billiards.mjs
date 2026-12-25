@@ -72,8 +72,12 @@ await build({
 
 const page = readFileSync(`${src}dist/index.html`, 'utf8');
 if (/gstatic|onrender|scoreboard-tailuge/.test(page)) throw new Error('the game page still loads from other sites');
-// phone controllers reach the game in its frame through the store's gamepad shim
-writeFileSync(`${out}index.html`, page.replace(/<meta charset[^>]*>/i, m => `${m}\n<script src="/_shared/phonepad.js"></script>`));
+// phone controllers reach the game in its frame through the store's gamepad shim.
+// A private window denies the page its localStorage inside the hub, and asking
+// for it throws; the game can do without one that's undefined.
+const HEAD = `<script src="/_shared/phonepad.js"></script>
+<script>try { void localStorage; } catch { Object.defineProperty(window, 'localStorage', { value: undefined }); }</script>`;
+writeFileSync(`${out}index.html`, page.replace(/<meta charset[^>]*>/i, m => `${m}\n${HEAD}`));
 const js = readFileSync(`${out}billiards.js`, 'utf8');
 
 mkdirSync(`${out}css`);

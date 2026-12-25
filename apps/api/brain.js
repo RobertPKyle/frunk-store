@@ -82,8 +82,9 @@ async function submit(request) {
   const { n, counts } = board.groups[group];
   let below = 0;
   for (const [k, c] of counts) if (k < b) below += c;
-  // this result counts once in its own bucket; ties count half
-  const percentile = n > 1 ? Math.max(0, Math.min(99, Math.floor(100 * (below + (counts.get(b) - 1) / 2) / (n - 1)))) : 100;
+  // this result counts once in its own bucket; ties count half. 0 is shown as
+  // the slowest, so a result with even one below it, out of hundreds, gets 1.
+  const percentile = n > 1 ? Math.max(below ? 1 : 0, Math.min(99, Math.floor(100 * (below + (counts.get(b) - 1) / 2) / (n - 1)))) : 100;
 
   const id = randomBytes(9).toString('base64url');
   const result = { v: VERSION, points: p, group, car, chip: chipName(renderer), threads, percentile, n, at: Date.now() };

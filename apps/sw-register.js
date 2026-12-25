@@ -9,15 +9,31 @@ if ('serviceWorker' in navigator) {
     .then(() => navigator.serviceWorker.ready)
     .then(reg => {
       if (!first) return;
-      // Once the page has loaded, as a file still on its way isn't listed yet
-      // and, having started before the worker ran, won't go through it either
-      const send = () => {
-        const urls = [location.href, ...performance.getEntriesByType('resource').map(e => e.name)]
-          .filter(url => new URL(url).origin === location.origin);
-        reg.active?.postMessage({ frunk: 'cache', urls });
+      const tell = urls => {
+        urls = urls.filter(url => new URL(url).origin === location.origin);
+        if (urls.length) reg.active?.postMessage({ frunk: 'cache', urls });
       };
-      if (document.readyState === 'complete') send();
-      else addEventListener('load', send, { once: true });
+      // Once the page has loaded, so this doesn't slow it down. A file is
+      // listed when it has arrived, and an engine is often still on its way
+      // by then: having started before the worker ran, it doesn't go through
+      // it either, so the list is watched. workerStart is 0 for those.
+      const watch = () => {
+        tell([location.href]);
+        new PerformanceObserver(list => tell(list.getEntries().filter(e => !e.workerStart).map(e => e.name)))
+          .observe({ type: 'resource', buffered: true });
+      };
+      if (document.readyState === 'complete') watch();
+      else addEventListener('load', watch, { once: true });
     })
     .catch(() => {});
+}
+
+// Phones open apps too, and Safari on iOS 15 doesn't have this: there, every
+// request with a time limit failed and read as a lost connection
+if (!AbortSignal.timeout) {
+  AbortSignal.timeout = ms => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+    return stop.signal;
+  };
 }

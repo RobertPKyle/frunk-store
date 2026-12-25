@@ -21,8 +21,8 @@
 //
 // Progress is kept in IndexedDB (database "nes"), keyed by the game's file
 // name: the battery save of games that have one (copied every few seconds
-// when it changes) and a "resume" snapshot taken when the game is paused,
-// hidden or closed. Reset starts over, keeping the battery save.
+// when it changes) and a "resume" snapshot taken with it and when the game is
+// paused, hidden or closed. Reset starts over, keeping the battery save.
 
 importScripts('jsnes.min.js');
 const { NES } = self.jsnes;
@@ -57,6 +57,7 @@ let nes = null, game = null, rom = '', battery = null, saveTimer = 0;
 let paused = true, steady = false, odd = false, last = 0, due = 0, drawn = true, frames = 0, reported = 0;
 let refreshes = 0, since = 0, hz = 0, slowSeconds = 0, loadedAt = 0;
 const SLOW_HZ = 54;
+const HALF_HZ = 36;   // a screen that refreshes 30 times a second is as steady as steady mode; half of that is 15
 const held = [0, 0];
 const audio = { port: null, rate: 48000, l: new Float32Array(BATCH), r: new Float32Array(BATCH), n: 0 };
 
@@ -95,15 +96,18 @@ function newBattery() {
 let saving = Promise.resolve();
 const queue = job => (saving = saving.then(job).catch(() => {}));
 
-// Writes the battery save when it changed, and the resume snapshot when asked
-const persist = snapshot => queue(() => persistNow(snapshot));
-async function persistNow(snapshot) {
+// Writes the battery save and the resume snapshot, when asked or when the
+// battery save changed. The snapshot holds the battery's RAM too, and is what
+// the game starts from: an older one would undo a newer battery save if the
+// browser died before the next snapshot.
+const persist = asked => queue(() => persistNow(asked));
+async function persistNow(asked) {
   if (!nes || !game) return;
   const name = game, changed = newBattery();
-  if (!changed && !snapshot) return;
+  if (!changed && !asked) return;
   const record = { ...(await readSave(name)) };
   if (battery) record.battery = battery;
-  if (snapshot) record.state = nes.toJSON();
+  record.state = nes.toJSON();
   await writeSave(name, record);
 }
 
@@ -163,7 +167,7 @@ function tick(t) {
   if (t - since >= 1000) {
     hz = Math.round(refreshes * 1000 / (t - since));
     // the first two seconds don't count: starting a game can stall
-    slowSeconds = hz < SLOW_HZ && t - loadedAt > 2000 ? slowSeconds + 1 : 0;
+    slowSeconds = hz < SLOW_HZ && hz > HALF_HZ && t - loadedAt > 2000 ? slowSeconds + 1 : 0;
     if (slowSeconds >= 3) steady = true;
     since = t;
     refreshes = 0;
@@ -217,8 +221,10 @@ onmessage = async ({ data: msg }) => {
     case 'reset': {
       if (!nes) break;
       const name = game;
+      newBattery();   // a save the game made in the last few seconds
       powerOn();
-      queue(() => readSave(name).then(old => old && writeSave(name, { ...old, state: null })));
+      const kept = battery && { battery };
+      queue(() => readSave(name).then(old => (old || kept) && writeSave(name, { ...old, ...kept, state: null })));
       break;
     }
     case 'save':

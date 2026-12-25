@@ -59,7 +59,7 @@
   #wait { font-size: 13px; color: var(--muted); white-space: nowrap; }
   .screen { position: relative; min-height: 0; min-width: 0; overflow: hidden; }
   #canvas { position: absolute; display: block; border: 0; padding: 0; background: #000; outline: none; image-rendering: pixelated; }
-  #canvas.smooth { image-rendering: auto; }
+  #canvas.smooth { image-rendering: auto !important; }   /* the engine sets pixelated on the canvas itself */
   /* focused to bring up the car's keyboard; what's typed goes to the game */
   #kbd { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
 

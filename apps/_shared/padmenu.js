@@ -57,18 +57,19 @@ export function padMenu(root, items) {
   function tick() {
     const all = document.hidden ? null : scope();
     if (!all) { dir = null; face = true; show(false); return; }
-    // The car lists a controller twice: read the standard one
+    // All the controllers together, so any player can pick, as in the hub. The
+    // car lists one twice: the standard ones are read when there are any.
     const pads = [...navigator.getGamepads()].filter(Boolean);
-    const pad = pads.find(p => p.mapping === 'standard') || pads[0];
+    const std = pads.filter(p => p.mapping === 'standard');
     let now = null, a = false;
-    if (pad) {
+    for (const pad of std.length ? std : pads.slice(0, 1)) {
       const [x = 0, y = 0] = pad.axes;
-      const on = i => pad.mapping === 'standard' && !!pad.buttons[i]?.pressed;
-      if (on(12) || y < -DEAD) now = 'up';
-      else if (on(13) || y > DEAD) now = 'down';
-      else if (on(14) || x < -DEAD) now = 'left';
-      else if (on(15) || x > DEAD) now = 'right';
-      a = !!(pad.buttons[0]?.pressed || pad.buttons[1]?.pressed);
+      const on = i => std.length > 0 && !!pad.buttons[i]?.pressed;
+      if (on(12) || y < -DEAD) now ??= 'up';
+      else if (on(13) || y > DEAD) now ??= 'down';
+      else if (on(14) || x < -DEAD) now ??= 'left';
+      else if (on(15) || x > DEAD) now ??= 'right';
+      a ||= !!(pad.buttons[0]?.pressed || pad.buttons[1]?.pressed);
     }
     const t = performance.now();
     if (now && (now !== dir || t >= repeat)) {

@@ -6,7 +6,7 @@
 // hearts. Every card keeps its own number all the same: 52 * copy + face,
 // so its face is still n % 52 as in cards.js.
 import { rng, shuffle } from '../_shared/cards.js';
-import { fresh, top, shift, turnUp, rankOf, suitOf } from './core.js';
+import { fresh, top, shift, turnUp, scratch, rankOf, suitOf } from './core.js';
 
 export const name = 'Spider';
 const T = ['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'];
@@ -106,6 +106,22 @@ export function stock(s) {
 
 export const won = s => s.piles.done.length === 104;
 
+// Whether the run at the top of a column lies on a card it doesn't follow, or
+// on one still face down
+function loose(s, pile) {
+  const p = s.piles[pile], i = runStart(s, pile);
+  return i > 0 && (i === s.down[pile] || rankOf(p[i - 1]) !== rankOf(p[i]) + 1);
+}
+
+// Whether emptying a column by this move leads on: it finishes a run, or a
+// loose one can go into the empty column. If not, and cards wait in the stock,
+// the next hint would only take the move back to fill the column for the deal.
+function leadsOn(s, pile, to) {
+  if (!s.piles.stock.length) return true;
+  const t = scratch(s);
+  return drop(t, pile, 0, to).cleared || T.some(id => loose(t, id));
+}
+
 // A move worth making, scored: building on its own suit, turning a card over,
 // emptying a column. Shuffling a run between two equal places is never offered.
 export function hint(s) {
@@ -130,6 +146,7 @@ export function hint(s) {
           if (i === d && d > 0) offer(pile, i, to, 1 + length);
           continue;
         }
+        if (i === 0 && !leadsOn(s, pile, to)) continue;
         const suited = suitOf(t) === suitOf(card);
         if (suited && !sitsSuited) offer(pile, i, to, 4 + (i === d ? 1 : 0) + length);
         else if (!sitsWell && i === start) offer(pile, i, to, (i === d && d > 0) || i === 0 ? 3 + length : 2 + length);
@@ -138,13 +155,12 @@ export function hint(s) {
   }
   if (best) return { pile: best.pile, i: best.i, to: best.to };
   if (canDeal(s)) return { stock: true };
-  // the stock waits for an empty column to be filled
+  // the stock waits for an empty column to be filled: with a loose run if there
+  // is one, and by taking a run of one suit apart only if there is nothing else
   if (s.piles.stock.length) {
-    const empty = T.find(t => !s.piles[t].length);
-    for (const pile of T) {
-      const p = s.piles[pile];
-      if (p.length > 1) return { pile, i: p.length - 1, to: empty };
-    }
+    const cost = t => (loose(s, t) ? 0 : runStart(s, t) > 0 ? 1 : 2);
+    const from = T.filter(t => s.piles[t].length > 1).sort((a, b) => cost(a) - cost(b))[0];
+    if (from) return { pile: from, i: runStart(s, from) || s.piles[from].length - 1, to: T.find(t => !s.piles[t].length) };
   }
   return null;
 }

@@ -3,7 +3,7 @@
 // Lichess API (CORS is open), replayed with the vendored chess.js, and
 // cached in localStorage so the last puzzle still works offline. You play
 // the winning side; the opponent's replies are played automatically. Only
-// the best move is accepted.
+// the best move is accepted, or any move that mates.
 
 const LICHESS_DAILY_URL = 'https://lichess.org/api/puzzle/daily';
 const LICHESS_NEXT_URL = 'https://lichess.org/api/puzzle/next';   // a random one
@@ -117,7 +117,10 @@ function opponentReply() {
 
 function makeMove(from, to) {
   const expected = puzzle.solution[step];
-  if (from + to !== expected.slice(0, 4)) {
+  const best = from + to === expected.slice(0, 4);
+  // The solution names one mate where there may be several, and Lichess takes any
+  const mate = best ? null : game.moves({ square: from, verbose: true }).findLast(m => m.to === to && m.san.endsWith('#'));
+  if (!best && !mate) {
     // A legal move, but not the puzzle's best move.
     selected = null;
     targets.clear();
@@ -126,12 +129,13 @@ function makeMove(from, to) {
     setTimeout(() => { boardEl.classList.remove('wrong'); render(); }, 450);
     return;
   }
-  applyMove({ from, to, promotion: expected[4] });
+  applyMove(mate || { from, to, promotion: expected[4] });
   step++;
   selected = null;
   targets.clear();
   hintLevel = 0;
-  opponentReply();
+  if (mate) finish();
+  else opponentReply();
 }
 
 boardEl.addEventListener('click', e => {
@@ -188,7 +192,7 @@ hintBtn.addEventListener('click', () => {
 });
 
 async function fetchPuzzle(url) {
-  const r = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(FETCH_LIMIT) });
+  const r = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout?.(FETCH_LIMIT) });   // sw-register.js, which adds it on iOS 15, comes after this
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const d = await r.json();
   const p = {
@@ -202,16 +206,18 @@ async function fetchPuzzle(url) {
 }
 
 async function load() {
-  let p = null;
+  let p = null, copy = false;
   retryBtn.hidden = true;
   statusEl.textContent = "Loading today's puzzle…";
   setSub('');
-  savedCopy = false;
   try {
     p = await fetchPuzzle(LICHESS_DAILY_URL);
   } catch {
-    try { p = JSON.parse(localStorage.getItem(CACHE_KEY)); savedCopy = true; } catch { p = null; }
+    try { p = JSON.parse(localStorage.getItem(CACHE_KEY)); copy = true; } catch { p = null; }
   }
+  // Asked a second time when the connection came back (below), and the other
+  // answer is on the board: starting again would take back the moves played
+  if (puzzle) return;
   if (!p || !p.fen || !p.solution) {
     statusEl.textContent = "Couldn't load today's puzzle";
     setSub('Check the connection, then try again.');
@@ -221,6 +227,7 @@ async function load() {
     return;
   }
   puzzle = p;
+  savedCopy = copy;
   resetBtn.hidden = false;
   hintBtn.hidden = false;
   if (savedCopy) document.querySelector('h1').textContent = 'Chess puzzle';

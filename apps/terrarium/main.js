@@ -41,17 +41,21 @@ var idle = createIdle({
 var ui = createUI(overlay, {
   onFeed: function () {
     idle.poke();
+    var before = sim.state.food.length;
     // Scatter across the tank rather than at a point: this button is the
     // "I don't know where to touch" affordance.
     for (var i = 0; i < 4; i++) {
       sim.feed(sim.rng.range(80, sim.state.w - 80), sim.rng.range(80, sim.state.h * 0.7), 7);
     }
-    sim.note('fed', 'You scattered food across the water.');
+    // The tank holds only so much food, and so many darters. A press that added
+    // none is not something that happened, so it is not written down.
+    if (sim.state.food.length > before) sim.note('fed', 'You scattered food across the water.');
   },
   onDarter: function () {
     idle.poke();
+    var before = sim.state.darters.length;
     sim.addDarter();
-    sim.note('darter', 'A darter slipped into the tank.');
+    if (sim.state.darters.length > before) sim.note('darter', 'A darter slipped into the tank.');
   },
   onJournal: function () {
     idle.poke();
@@ -73,7 +77,8 @@ autoResize(canvas, function (w, h, dpr) {
 });
 
 function toWorld(px, py) {
-  return { x: px / fit, y: py / fit };
+  var p = renderer.toScene(px, py);
+  return { x: p.x / fit, y: p.y / fit };
 }
 
 // ---------------------------------------------------------------------------
@@ -82,19 +87,23 @@ function toWorld(px, py) {
 
 var awaySummary = null;
 
+// Null when too little time passed to have changed anything.
+function makeUp(hours) {
+  var days = offlineDaysFor(hours);
+  if (days <= 0.15) return null;
+  var t0 = performance.now();
+  var summary = catchUp(sim, days);
+  var cost = Math.round(performance.now() - t0);
+  if (window.console && window.console.info) {
+    window.console.info('[terrarium] caught up ' + days.toFixed(1) +
+                        ' tank days in ' + cost + 'ms');
+  }
+  return summary;
+}
+
 if (saved && saved.sim) {
   sim.deserialize(saved.sim);
-  var hours = store.elapsedHours(saved);
-  var days = offlineDaysFor(hours);
-  if (days > 0.15) {
-    var t0 = performance.now();
-    awaySummary = catchUp(sim, days);
-    var cost = Math.round(performance.now() - t0);
-    if (window.console && window.console.info) {
-      window.console.info('[terrarium] caught up ' + days.toFixed(1) +
-                          ' tank days in ' + cost + 'ms');
-    }
-  }
+  awaySummary = makeUp(store.elapsedHours(saved));
 } else {
   sim.seed(26);
   sim.note('start', 'The tank was filled.');
@@ -135,7 +144,8 @@ createInput(canvas, {
     idle.poke();
     var w = toWorld(p.x, p.y);
     var hit = sim.creatureAt(w.x, w.y, 60 / fit);
-    if (hit) ui.showInspect(hit);
+    if (!hit) return false;
+    ui.showInspect(hit);
   }
 });
 
@@ -184,11 +194,27 @@ import('/_shared/awake.js').then(function (m) { m.keepAwake(true); })['catch'](f
 overlay.addEventListener('pointerdown', function () { idle.poke(); }, true);
 overlay.addEventListener('scroll', function () { idle.poke(); }, true);
 
-if (awaySummary) {
-  ui.showAway(awaySummary);
-  var obs = awaySummary.observations;
+function tellAway(summary) {
+  ui.showAway(summary);
+  var obs = summary.observations;
   for (var i = 0; i < obs.length; i++) sim.note('away', obs[i]);
 }
+
+if (awaySummary) tellAway(awaySummary);
+
+// The page can also sit hidden for hours without being closed, the browser put
+// away for a drive, say. It gets no frames, so the tank stands still, and the
+// loop only picks up where it stopped. Those hours are made up on the way back,
+// just as they are when the tank is opened again.
+var hiddenAt = Date.now();
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  var summary = makeUp(store.elapsedHours({ savedAt: hiddenAt }));
+  if (!summary) return;
+  idle.poke();   // the idle timer ran out hours ago, and would take the card away at once
+  ui.hideAll();  // a journal left open would cover half of it
+  tellAway(summary);
+});
 
 // ---------------------------------------------------------------------------
 // Persistence
@@ -203,18 +229,3 @@ window.__terrarium = {
   sim: sim, loop: loop, store: store, idle: idle,
   awaySummary: awaySummary
 };
-
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function () {
-    // Registration only. An earlier version also reloaded the page when a new
-    // worker took control, to pull a fresh build into the current session.
-    // That is removed: it was measured as racy - one run recovered in 4s, an
-    // identical run had not after 8 - and a page that reloads itself is
-    // indistinguishable, from the driver's seat, from a page that is broken.
-    // The worker is network-first now, so the current build arrives on the
-    // request rather than needing the page thrown away and rebuilt.
-    navigator.serviceWorker.register('/sw.js')['catch'](function () {
-      // Offline caching is a bonus; never let it break the tank.
-    });
-  });
-}

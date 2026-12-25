@@ -57,15 +57,18 @@ const setup = i => (seats[i] ? { kind: 'human' } : prefs.bots[i] === 'off' ? { k
 
 function sit(i, device) {
   seats[i] = device;
-  game?.setSeat(i, setup(i));
+  const next = setup(i);
+  // a car on the lot needs a driver, also in a seat the lobby leaves empty
+  game?.setSeat(i, next.kind === 'off' && game.cars[i] ? { kind: 'bot', level: 'normal' } : next);
 }
 
+const lastSeat = new Map();   // device id -> the seat it left in this match, which has the rounds it won
 function join(id) {
   if (seatOf(id) >= 0) return seatOf(id);
   const screen = seats.findIndex(s => s?.auto);
-  // a phone's car has the phone's color when it can
-  const own = id.startsWith('phone') ? +id.slice(5) - 1 : -1;
-  if (screen >= 0) { seats[screen] = null; if (game) game.setSeat(screen, setup(screen)); }
+  // back in the match: its own car. Else a phone's car has the phone's color when it can
+  const own = lastSeat.get(id) ?? (id.startsWith('phone') ? +id.slice(5) - 1 : -1);
+  if (screen >= 0) sit(screen, null);
   let i = -1;
   if (own >= 0) {
     if (!seats[own]) i = own;
@@ -88,6 +91,7 @@ function join(id) {
 function leave(i, quiet = false) {
   if (i < 0 || !seats[i]) return;
   const id = seats[i].id;
+  if (game) lastSeat.set(id, i);
   sit(i, null);
   // somebody has to be able to play
   if (!game && !seats.some(Boolean)) seats[seats.indexOf(null)] = { id: 'screen', auto: true };
@@ -99,6 +103,7 @@ function leave(i, quiet = false) {
 // ---------- the lobby ----------
 
 const cars = COLORS.map((_, i) => () => picture(c => carArt(c, i), 74, undefined, 1.02));
+const carsOn = () => seats.filter((s, i) => s || prefs.bots[i] !== 'off').length;
 function drawLobby() {
   if ($('start').hidden) return;
   const at = document.activeElement?.dataset?.key;
@@ -128,7 +133,7 @@ function drawLobby() {
   }));
   const pads = seats.filter(s => s && s.id !== 'screen').length;
   $('joinText').textContent = pads ? 'More players: press any button on another phone or controller.' : 'Press any button on a phone or controller to join. Up to four can play.';
-  const n = seats.filter((s, i) => s || prefs.bots[i] !== 'off').length;
+  const n = carsOn();
   $('play').disabled = n < 2;
   $('play').textContent = n < 2 ? 'Add a bot' : 'Start';
   segment('teams', TEAMS, 'teams');
@@ -175,6 +180,8 @@ for (const id of ['phonesBtn', 'phonesBtn2']) {
 function showLobby() {
   game = null;
   paused = false;
+  lastSeat.clear();
+  sound.duck(false);   // it may come from the pause menu
   $('player').hidden = $('pause').hidden = $('over').hidden = $('round').hidden = true;
   $('start').hidden = false;
   if (!seats.some(Boolean)) seats[0] = { id: 'screen', auto: true };
@@ -194,6 +201,11 @@ const focus = b => { if (navigator.userActivation?.hasBeenActive || navShown) b?
 
 function startMatch() {
   sound.unlock();
+  // "Play again", but players have left since: the screen plays if nobody else
+  // does, and with one car left it takes the lobby to add another
+  if (!seats.some(Boolean)) seats[0] = { id: 'screen', auto: true };
+  if (carsOn() < 2) { showLobby(); return; }
+  lastSeat.clear();
   const seed = new URLSearchParams(location.search).get('seed');
   game = createGame({
     arena: prefs.arena, teams: prefs.teams, wins: prefs.wins, time: 90, revenge: true,
@@ -216,13 +228,17 @@ function pause(on) {
   $('pause').hidden = !on;
   sound.duck(on);
   touch.reset();
-  if (on) focus($('resumeBtn'));
+  if (on) { focus($('resumeBtn')); return; }
+  // the button that pressed Resume is still down: to the cars it was before,
+  // so it's no bomb
+  for (const car of game.cars) if (car) car.in.bomb = car.was = true;
 }
 
 const label = i => `${NAMES[i]}${seats[i] ? '' : ' (bot)'}`;
 function winners(list) {
   if (!list) return 'Nobody wins this one';
-  const all = game.opts.teams === 'humans' && list.length > 1 ? (seats[list[0]] ? 'The players' : 'The bots') : list.map(label).join(' and ');
+  // sides are drawn as a round starts: who drives a car may have changed since
+  const all = game.opts.teams === 'humans' && list.length > 1 ? (game.cars[list[0]].team === 0 ? 'The players' : 'The bots') : list.map(label).join(' and ');
   return `${all} ${list.length > 1 ? 'win' : 'wins'}`;
 }
 function marks(box, list) {
@@ -428,15 +444,17 @@ function readPads() {
   for (const d of list) {
     const now = readDevice(d), old = was.get(d.id) || { bomb: true, start: true, select: true, dir: null, at: 0 };
     if (!was.has(d.id) && (now.bomb || now.start)) old.bomb = old.start = false;   // Chrome tells of it with its first press: that press counts
-    const press = now.bomb && !old.bomb, start = now.start && !old.start;
+    let press = now.bomb && !old.bomb;
+    const start = now.start && !old.start;
     const dir = Math.abs(now.x) > 0.5 && Math.abs(now.x) >= Math.abs(now.y) ? (now.x > 0 ? 'right' : 'left') : Math.abs(now.y) > 0.5 ? (now.y > 0 ? 'down' : 'up') : null;
     const rec = { ...now, dir, at: old.at };
     was.set(d.id, rec);
     if (press || start || dir) sound.unlock();
     let seat = seatOf(d.id);
     if (seat < 0) {
-      // the first press takes a seat, and is only that
-      if ((press || start) && !paused && game?.phase !== 'match') { seat = join(d.id); if (seat >= 0) { now.bomb = false; if (!game) light($('play')); } }
+      // the first press takes a seat, and is only that: the car knows it as a
+      // button held from before
+      if ((press || start) && !paused && game?.phase !== 'match') { seat = join(d.id); press = false; if (seat >= 0 && !game) light($('play')); }
       if (seat < 0 || !game) continue;
     } else if (menuOpen()) {
       const t = performance.now();
@@ -470,6 +488,7 @@ let navShown = false, menuHold = false;   // menuHold: a button still down from 
 const menuRoot = () => (!$('over').hidden ? $('over') : !$('pause').hidden ? $('pause') : !$('start').hidden ? $('start') : null);
 const menuOpen = () => !!menuRoot();
 const buttons = root => [...root.querySelectorAll('button:not(:disabled)')].filter(b => b.getClientRects().length);
+const first = root => root.querySelector('.primary:enabled') || buttons(root)[0];   // Start is shut with one car in the lobby
 function light(b) {
   navShown = true;
   document.body.classList.add('padmenu');
@@ -478,7 +497,7 @@ function light(b) {
 }
 function steerMenu(dir) {
   const root = menuRoot(), all = buttons(root), cur = document.activeElement;
-  if (!all.includes(cur) || !navShown) { light(all.includes(cur) ? cur : root.querySelector('.primary')); return; }
+  if (!all.includes(cur) || !navShown) { light(all.includes(cur) ? cur : first(root)); return; }
   const r = cur.getBoundingClientRect(), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, flat = dir === 'left' || dir === 'right';
   let best = Infinity, next = null;
   for (const n of all) {
@@ -494,7 +513,7 @@ function steerMenu(dir) {
 function pressMenu() {
   const root = menuRoot(), cur = document.activeElement;
   if (navShown && buttons(root).includes(cur)) { menuHold = true; cur.click(); }
-  else light(root.querySelector('.primary'));
+  else light(first(root));
 }
 addEventListener('pointerdown', () => { navShown = false; document.body.classList.remove('padmenu'); sound.unlock(); }, true);
 

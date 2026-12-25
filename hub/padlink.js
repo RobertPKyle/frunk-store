@@ -243,7 +243,7 @@ async function answer(m) {
   p.answeredAt = now();
   await api('send', { room: room.room, to: m.id, token: room.token }, { type: 'answer', n: m.n, sdp: p.pc.localDescription.sdp });
   // one that never connects is reported and dropped
-  p.timers.push(setTimeout(() => { if (!p.open && peers.get(p.id) === p) { report(p, 'failed'); closePeer(p, true); } }, 30000));
+  p.timers.push(setTimeout(() => { if (!p.connectedAt && peers.get(p.id) === p) { report(p, 'failed'); closePeer(p, true); } }, 30000));
 }
 
 function onOpen(p) {
@@ -263,8 +263,10 @@ function onOpen(p) {
   hideOffer();
   p.timers.push(setInterval(() => ping(p), 1000));
   if (first) {
-    p.timers.push(setTimeout(() => report(p, 'connected'), 3000));
-    p.timers.push(setInterval(() => report(p, 'connected'), 60000));
+    // not once it has dropped: that stays the last word on this session
+    const going = () => { if (p.open) report(p, 'connected'); };
+    p.timers.push(setTimeout(going, 3000));
+    p.timers.push(setInterval(going, 60000));
   }
   schedule();
 }
@@ -294,7 +296,8 @@ function onCtl(p, text) {
     p.rtts.push(rtt);
     if (p.rtts.length > 600) p.rtts.splice(0, 300);
     send(p, { t: 'rtt', ms: Math.round(rtt) });
-    if (sheetOpen) render();
+    // only its number: a list drawn anew every second loses taps on Remove
+    if (p.rttBox) p.rttBox.textContent = rttText(p);
   } else if (m.t === 'ping') {
     send(p, { t: 'pong', id: m.id });   // the phone is back in view, and asks if this still works
   } else if (m.t === 'hello') {
@@ -350,7 +353,11 @@ function release(p) {
 
 function onLost(p, failed = false) {
   if (peers.get(p.id) !== p) return;
-  if (!p.open) { if (failed) { report(p, 'failed'); closePeer(p, true); } return; }
+  if (!p.open) {
+    // one that had connected keeps its pad (below), also once the browser calls the old connection dead
+    if (failed && !p.connectedAt) { report(p, 'failed'); closePeer(p, true); }
+    return;
+  }
   p.open = false;
   p.lostAt = now();
   release(p);
@@ -526,6 +533,8 @@ async function showCode() {
   }
 }
 
+const rttText = p => (p.rtts.length ? `${Math.round(p.rtts[p.rtts.length - 1])} ms` : '');
+
 function render() {
   const list = $('padList');
   if (!list) return;
@@ -541,8 +550,8 @@ function render() {
     const dot = Object.assign(document.createElement('span'), { className: 'pad-dot' });
     const who = Object.assign(document.createElement('span'), { className: 'pad-who' });
     who.append(Object.assign(document.createElement('b'), { textContent: t('padPlayer', { n: p.slot + 1 }) }), ` ${p.name}`);
-    const rtt = p.rtts.length ? `${Math.round(p.rtts[p.rtts.length - 1])} ms` : '';
-    const state = Object.assign(document.createElement('span'), { className: 'pad-rtt', textContent: p.open ? rtt : t('padAway') });
+    const state = Object.assign(document.createElement('span'), { className: 'pad-rtt', textContent: p.open ? rttText(p) : t('padAway') });
+    p.rttBox = p.open ? state : null;
     const rm = Object.assign(document.createElement('button'), { type: 'button', className: 'ghost pad-remove', textContent: t('padRemove') });
     rm.onclick = () => kick(p);
     li.append(dot, who, state, rm);
@@ -628,7 +637,7 @@ export function initPad(o) {
   $('padPromoHide').addEventListener('click', hidePromo);
   promoSeen = () => { hidePromo(); kept.set('padUsed', '1'); };
   $('padOfferGo').addEventListener('click', openSheet);
-  $('padOfferHide').addEventListener('click', () => { hideOffer(); kept.set('padOfferOff', '1'); });
+  $('padOfferHide').addEventListener('click', () => { hideOffer(); kept.set('padOfferOff', '1'); opts.frame()?.focus(); });   // the game gets the keys back
   addEventListener('gamepadconnected', hideOffer);
   $('padClose').addEventListener('click', closeSheet);
   $('padSheet').addEventListener('click', e => { if (e.target === $('padSheet')) closeSheet(); });

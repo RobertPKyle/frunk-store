@@ -2,7 +2,7 @@
 // the hub still opens when the car has a weak or no connection. A page that
 // doesn't arrive within a few seconds comes from the cache, and so do the
 // files it loads, so the shell and catalog stay from one version.
-const CACHE = 'frunk-hub-v31';
+const CACHE = 'frunk-hub-v32';
 const SHELL = ['/', '/terms/', '/privacy/', '/legal.css', '/hub.css', '/hub.js', '/i18n.js', '/tokens.js', '/padlink.js', '/padwire.js', '/catalog.json', '/icon.svg', '/brand/frunk-mark-on-dark.svg', '/partners/hoodfellas.webp', '/partners/ufocoin.webp', '/partners/cryptok.webp', '/partners/hodl.webp', '/partners/fatmusic.svg', '/partners/webq3-memecoin.webp', '/partners/webq3-surge.webp', '/featured/rocks.webp', '/featured/neverputt.webp', '/featured/keen4.webp', '/featured/hocus.webp', '/featured/duke2.webp', '/featured/duke3d.webp', '/featured/doom.webp', '/featured/cosmo.webp', '/featured/mahjong.webp', '/featured/wagon.webp', '/fonts/unbounded-latin.woff2'];
 const LANGS = ['zh-Hant', 'zh-Hans', 'de', 'nb', 'nl', 'ja', 'ko'];
 const SLOW = 3000;        // ms to wait for the page before using the cached copy
@@ -75,9 +75,11 @@ async function respond(e, req) {
   }
 
   let saved = Promise.resolve();
+  let late = false;   // the cached copy was shown instead
   const icon = new URL(req.url).origin !== self.location.origin;
   const network = (icon ? fetch(req.url, { mode: 'cors', credentials: 'omit' }).catch(() => fetch(req)) : fetch(req)).then(res => {
-    if (res.ok) saved = cache.put(key, res.clone());
+    // a page that comes too late isn't kept: the files here are still those of the copy that was shown
+    if (res.ok && !(page && late)) saved = cache.put(key, res.clone());
     return res;
   });
   e.waitUntil(network.then(() => saved).catch(() => {}));
@@ -86,6 +88,7 @@ async function respond(e, req) {
   if (!hit) return network;
   return new Promise(resolve => {
     const useCache = () => {
+      late = true;
       if (fromCache.size > 50) fromCache.clear();
       const client = page ? e.resultingClientId : e.clientId;
       if (client) fromCache.add(client);

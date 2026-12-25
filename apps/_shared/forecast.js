@@ -51,12 +51,19 @@ function wall(seconds, tz) {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: +parts.hour, minute: +parts.minute };
 }
 
-// Unix seconds of local midnight starting a date, on the place's clock
+// How far ahead of UTC the place's clock is, in seconds, at a time on the minute
+function offset(seconds, tz) {
+  const w = wall(seconds, tz);
+  return Date.parse(`${w.date}T${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')}:00Z`) / 1000 - seconds;
+}
+
+// Unix seconds of local midnight starting a date, on the place's clock. On a day
+// the clocks change, the offset at UTC midnight can be the wrong one, so the one
+// at the first answer decides. Where the change skips midnight, the later is it.
 function midnight(date, tz) {
-  const guess = Date.parse(`${date}T00:00:00Z`) / 1000;
-  const w = wall(guess, tz);
-  const shown = Date.parse(`${w.date}T${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')}:00Z`) / 1000;
-  return guess - (shown - guess);
+  const utc = Date.parse(`${date}T00:00:00Z`) / 1000;
+  const first = utc - offset(utc, tz), second = utc - offset(first, tz);
+  return wall(second, tz).hour === 0 ? second : Math.max(first, second);
 }
 
 const validZone = tz => {

@@ -176,6 +176,7 @@ export class ZMachine {
     const w = this.waiting;
     if (!w || w.type !== 'line') throw new ZError('the game isn\'t waiting for a line');
     this.waiting = null;
+    this.trimUpper();
     this.print(text, STYLE.input);
     this.print('\n');
     const codes = this.toZscii(text.toLowerCase()).slice(0, w.max);
@@ -195,12 +196,14 @@ export class ZMachine {
   sendChar(code) {
     if (!this.waiting || this.waiting.type !== 'char') throw new ZError('the game isn\'t waiting for a key');
     this.waiting = null;
+    this.trimUpper();
     this.store(code);
   }
 
   step() {
     const m = this.mem, ops = this.ops;
     this.instr = this.pc;
+    this.instrSp = this.sp;
     const op = m[this.pc++];
     if (op < 0x80) {
       // long form: two operands, each a small constant or a variable
@@ -848,14 +851,22 @@ export class ZMachine {
   }
 
   // ---------- windows ----------
-  // The upper window is rows of [character, style] cells, cols wide
+  // The upper window is rows of [character, style] cells, cols wide. Rows
+  // that a smaller window leaves behind stay in view until the player's next
+  // input, as they did on a real screen: Inform's quote boxes are printed in
+  // a window that is made small again right away.
+
+  trimUpper() {
+    if (this.upper.length <= this.upperHeight) return;
+    this.upper.length = this.upperHeight;
+    this.upperChanged = true;
+  }
 
   splitWindow(lines) {
     this.flush();
     this.upperHeight = lines;
     while (this.upper.length < lines) this.upper.push([]);
-    this.upper.length = lines;
-    if (this.v === 3) this.upper = this.upper.map(() => []);
+    if (this.v === 3) this.upper = this.upper.slice(0, lines).map(() => []);
     if (this.cursor.row > lines) this.cursor = { row: 1, col: 1 };
     this.upperChanged = true;
   }
@@ -869,7 +880,7 @@ export class ZMachine {
   eraseWindow(w) {
     this.flush();
     if (w === -1) { this.splitWindow(0); this.window = 0; }
-    if (w === -1 || w === -2 || w === 0) this.io.clear?.();
+    if (w === -1 || w === -2 || w === 0) { this.trimUpper(); this.io.clear?.(); }
     if (w === -1 || w === -2 || w === 1) {
       this.upper = this.upper.map(() => []);
       this.cursor = { row: 1, col: 1 };
@@ -887,6 +898,13 @@ export class ZMachine {
     const style = this.style | (this.font === 4 ? STYLE.fixed : 0);
     for (const ch of text) {
       if (ch === '\n') { this.cursor.row++; this.cursor.col = 1; continue; }
+      // Printing below the window shows on a real screen too. Inform's
+      // library draws its status line that way once the game has cleared
+      // the screen, which leaves the window no lines.
+      if (this.cursor.row > this.upperHeight && this.cursor.row <= this.rows) {
+        this.upperHeight = this.cursor.row;
+        while (this.upper.length < this.upperHeight) this.upper.push([]);
+      }
       const row = this.upper[this.cursor.row - 1];
       if (row && this.cursor.col <= this.cols) {
         while (row.length < this.cursor.col - 1) row.push([' ', 0]);
@@ -964,12 +982,19 @@ export class ZMachine {
 
   // While the game waits for input: a state that, restored, asks again.
   // It carries the upper window too, since games draw their status line
-  // before they ask, not as they ask.
+  // before they ask, not as they ask, and where and how the game was
+  // printing, since a menu waits for a key in the middle of that.
   snapshot() {
     if (!this.waiting || (this.waiting.type !== 'line' && this.waiting.type !== 'char')) return null;
     const s = this.state('input');
     s.pc = this.instr;
+    s.stack = this.stack.slice(0, this.instrSp);
     s.upper = this.upper.map(row => row.map(cell => [...cell]));
+    s.upperHeight = this.upperHeight;
+    s.window = this.window;
+    s.cursor = { ...this.cursor };
+    s.style = this.style;
+    s.font = this.font;
     return s;
   }
 
@@ -980,7 +1005,11 @@ export class ZMachine {
     this.load(s);
     if (s.upper) {
       this.upper = s.upper.map(row => row.map(cell => [...cell]));
-      this.upperHeight = this.upper.length;
+      this.upperHeight = s.upperHeight ?? this.upper.length;
+      this.window = s.window || 0;
+      this.cursor = { row: 1, col: 1, ...s.cursor };
+      this.style = s.style || 0;
+      this.font = s.font || 1;
     }
     this.upperChanged = true;
     if (s.kind === 'save') {

@@ -50,7 +50,8 @@
   #hint { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 10px; background: rgba(19, 26, 34, .88);
           border: 1px solid var(--line); font-size: 14px; pointer-events: none; white-space: nowrap; }
 
-  .overlay { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 64px 16px 16px; background: rgba(5, 8, 11, .9); }
+  /* one row as high as the window lets it, so a long sheet scrolls its text and keeps its button in sight */
+  .overlay { position: fixed; inset: 0; z-index: 5; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: 64px 16px 16px; background: rgba(5, 8, 11, .9); }
   .sheet { display: flex; flex-direction: column; max-width: 620px; max-height: 100%; padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
   .sheet h2 { margin: 0 0 8px; font-size: 19px; }
   .sheet .text { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; user-select: text; -webkit-user-select: text; }

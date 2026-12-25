@@ -114,10 +114,13 @@ async function respond(e, req) {
   }
 
   let saved = Promise.resolve();
+  let late = false;   // the cached copy was shown instead
   const network = ask(req, cached).then(async res => {
     // Engines are tens of MB; skip writing them again when they haven't changed
     const tag = res.headers.get('ETag'), old = await cached;
-    if (res.status === 200 && !(tag && old && old.headers.get('ETag') === tag)) saved = cache.put(req, res.clone());
+    // A page that comes too late isn't kept: the files here are still those of
+    // the copy that was shown, and a new page with old code may not work
+    if (res.status === 200 && !(page && late) && !(tag && old && old.headers.get('ETag') === tag)) saved = cache.put(req, res.clone());
     return res;
   });
   e.waitUntil(network.then(() => saved).catch(() => {}));
@@ -126,6 +129,7 @@ async function respond(e, req) {
   if (!hit) return page ? network.catch(offlinePage) : network;
   return new Promise(resolve => {
     const useCache = () => {
+      late = true;
       if (fromCache.size > 50) fromCache.clear();
       const client = page ? e.resultingClientId : e.clientId;
       if (client) fromCache.add(client);

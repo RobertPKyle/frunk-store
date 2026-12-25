@@ -38,9 +38,14 @@ const btn = (label, on, props = {}) => h('button', { type: 'button', on, ...prop
 
 let s = null;
 let traveling = false, timer = 0;
-const save = () => { if (s && s.phase !== 'end') keep.set(SAVE, s); else keep.del(SAVE); };
+const save = () => {
+  if (s && s.phase !== 'end') return keep.set(SAVE, s);
+  record();
+  keep.del(SAVE);
+};
 const fmt = day => new Date(day * DAY).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const short = day => new Date(day * DAY).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // ---------- dialogs ----------
 
@@ -63,6 +68,7 @@ function openDialog() {
   }, { class: b.primary ? 'primary' : '', disabled: !!b.disabled })));
   $('dialog').querySelector('.sheet').classList.toggle('wide', !!d.opts.wide);
   $('dialog').hidden = false;
+  document.activeElement?.blur();   // or Enter would press the button behind it again
   body.parentElement.scrollTop = 0;
 }
 const dialogOpen = () => !$('dialog').hidden;
@@ -203,7 +209,7 @@ function storeScreen() {
   const st = G.STOPS[s.at];
   const n = G.alive(s).length;
   $('storeName').textContent = st.kind === 'town' ? 'Outfitters, Independence' : `Store at ${st.name}`;
-  $('storeAdvice').textContent = s.firstStore
+  $('storeAdvice').textContent = st.kind === 'town'
     ? `The outfitter says: "For ${n} people I'd take at least six oxen, ${n * 200} lb of food, ${n * 2} sets of clothing, ten boxes of bullets, a spare of each part and a couple of medicine kits. Food and bullets are sold here cheaper than anywhere west."`
     : `Prices here are ${Math.round((st.store - 1) * 100)}% above Independence prices.`;
   $('storeCancel').textContent = s.firstStore ? 'Back' : 'Leave without buying';
@@ -214,7 +220,8 @@ function storeScreen() {
 }
 
 function cartCost() {
-  return Object.entries(cart).reduce((t, [k, n]) => t + G.storePrice(s, k) * n / (G.ITEMS[k].per || 1), 0);
+  const cost = Object.entries(cart).reduce((t, [k, n]) => t + G.storePrice(s, k) * n / (G.ITEMS[k].per || 1), 0);
+  return Math.round(cost * 100) / 100;   // to the cent, as buy() takes it
 }
 // Held down, a button goes on stepping: the outfit the outfitter suggests is
 // 50 taps otherwise. A controller presses it through click(), which comes
@@ -293,7 +300,13 @@ $('storeBuy').onclick = async () => {
   leaveStore();
 };
 $('storeCancel').onclick = () => {
-  if (s.firstStore) { s = null; setup && monthStep(); return; }
+  if (s.firstStore) {
+    // from the party itself: one that was saved comes with no setup
+    setup = { job: s.job, names: s.party.map(p => p.name), month: G.monthOf(s) };
+    s = null;
+    monthStep();
+    return;
+  }
   leaveStore();
 };
 function leaveStore() {
@@ -408,7 +421,7 @@ function riverPanel() {
   const st = G.STOPS[s.at], r = s.river;
   const read = r.depth <= 2.5 ? 'Shallow enough to ford.' : r.depth <= 3.2 ? 'Fording would be risky.' : 'Too deep to ford safely.';
   return [
-    h('p', { class: 'lede' }, `The ${st.short} is ${r.depth} feet deep and ${r.width} feet across. ${read} How will you cross?`),
+    h('p', { class: 'lede' }, `The ${st.short} is ${r.depth} ${r.depth === 1 ? 'foot' : 'feet'} deep and ${r.width} feet across. ${read} How will you cross?`),
     h('div', { class: 'opts' }, G.riverOptions(s).map(o => btn([o.label, h('small', {}, o.off || o.note)], () => crossRiver(o.how), { disabled: !!o.off, class: o.how === 'wait' ? '' : '' }))),
     h('div', { class: 'row', style: 'margin-top:6px' }, btn('Supplies', supplies), btn('Talk', talk), btn('Map', mapSheet)),
   ];
@@ -488,7 +501,7 @@ async function arrive(id) {
   const body = [ABOUT[id]];
   if (id === 'indrock') {
     const july4 = Math.round(Date.UTC(1848, 6, 4) / DAY);
-    body.push(s.day <= july4 ? 'You\'re here by the Fourth of July. Right on schedule.' : `It's ${short(s.day)}, ${s.day - july4} days past the Fourth of July. You're behind; hurry on.`);
+    body.push(s.day <= july4 ? 'You\'re here by the Fourth of July. Right on schedule.' : `It's ${short(s.day)}, ${count(s.day - july4, 'day')} past the Fourth of July. You're behind; hurry on.`);
   }
   if (st.kind === 'fort') body.push('The store is open. Tap Shop to buy supplies.');
   msg(`${short(s.day)}: reached ${st.name}.`);
@@ -539,7 +552,7 @@ function supplies() {
     item('Money', `$${s.money.toFixed(2)}`),
     item('Oxen', s.lame ? `${s.oxen} (${s.lame} lame)` : String(s.oxen)),
     item('Food', `${Math.round(s.food)} lb`),
-    item('Clothing', `${s.clothes} sets`),
+    item('Clothing', count(s.clothes, 'set')),
     item('Bullets', String(s.ammo)),
     item('Spare wheels', String(s.wheel)),
     item('Spare axles', String(s.axle)),
@@ -548,7 +561,7 @@ function supplies() {
   const notes = [];
   if (s.broken) notes.push(h('p', { class: 'note' }, `The wagon has a broken ${s.broken === 'tongue' ? 'tongue' : s.broken}. Continue to keep trying to mend it, or trade for a spare.`));
   const eat = G.alive(s).length * G.RATION_LBS[s.rations];
-  if (eat) notes.push(h('p', { class: 'note' }, `At ${G.RATIONS[s.rations].toLowerCase()} rations the food lasts about ${Math.floor(s.food / eat)} days. ${G.JOBS[s.job].name}'s party, ${G.daysOut(s)} days on the trail.`));
+  if (eat) notes.push(h('p', { class: 'note' }, `At ${G.RATIONS[s.rations].toLowerCase()} rations the food lasts about ${count(Math.floor(s.food / eat), 'day')}. ${G.JOBS[s.job].name}'s party, ${count(G.daysOut(s), 'day')} on the trail.`));
   return ask('Supplies', [people, kit, ...notes], undefined, { wide: true });
 }
 
@@ -693,6 +706,20 @@ function mapSheet() {
 
 // ---------- the end ----------
 
+// The score goes on the list as soon as the journey ends: the last day's news
+// is still on the screen then, and the app can be closed over it.
+function record() {
+  if (s?.ended !== 'won' || s.recorded) return;
+  const best = keep.get(BEST) || [];
+  const entry = { name: s.party[0].name, job: s.job, score: G.score(s).total, survivors: G.alive(s).length, date: short(s.day), at: Date.now() };
+  best.push(entry);
+  best.sort((a, b) => b.score - a.score);
+  best.length = Math.min(best.length, 10);
+  keep.set(BEST, best);
+  s.recorded = true;
+  s.rank = best.indexOf(entry);
+}
+
 function endScreen() {
   show('end');
   traveling = false;
@@ -701,19 +728,6 @@ function endScreen() {
   const box = $('endBox');
   const people = G.alive(s);
   const dead = s.deaths.map(d => h('li', {}, `${d.name}: ${d.cause}, ${short(d.day)}, mile ${Math.round(d.miles)}`));
-  let rank = -1;
-  if (won && !s.recorded) {
-    const sc = G.score(s);
-    const best = keep.get(BEST) || [];
-    const entry = { name: s.party[0].name, job: s.job, score: sc.total, survivors: people.length, date: short(s.day), at: Date.now() };
-    best.push(entry);
-    best.sort((a, b) => b.score - a.score);
-    best.length = Math.min(best.length, 10);
-    keep.set(BEST, best);
-    rank = best.indexOf(entry);
-    s.recorded = true;
-    s.rank = rank;
-  }
   if (won) {
     const sc = G.score(s);
     box.replaceChildren(

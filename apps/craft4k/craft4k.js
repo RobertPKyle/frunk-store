@@ -9,7 +9,7 @@
 // and when the hub's close handshake asks.
 
 import { keepAwake } from '../_shared/awake.js';
-import { padMenu, reason } from '../_shared/gamepage.js';
+import { fetchBlock, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 
 const $ = id => document.getElementById(id);
@@ -61,7 +61,11 @@ async function store(mode, fn) {
   });
 }
 
-const loadWorld = () => store('readonly', s => s.get('world')).catch(() => null);
+const readWorld = () => store('readonly', s => s.get('world'));
+// Tried once more if it fails: a new world would take the old one's place, so
+// that isn't saved either while the old one can't be read
+let unread = false;
+const loadWorld = () => readWorld().catch(readWorld).catch(() => { unread = true; return null; });
 
 // ---------- start ----------
 
@@ -71,7 +75,9 @@ padMenu();
 let game, saved;
 try {
   if (!document.createElement('canvas').getContext('webgl2')) throw new Error('This browser has no WebGL 2, which the game draws with.');
-  const [{ default: Craft4k }, world] = await Promise.all([import('./engine/craft4k.js'), loadWorld()]);
+  // The engine's code is fetched ahead: on its own, the engine would wait for
+  // good if this download stalled. It then finds the file in the cache.
+  const [{ default: Craft4k }, world] = await Promise.all([import('./engine/craft4k.js'), loadWorld(), fetchBlock('engine/craft4k.wasm')]);
   saved = world || { seed: [...crypto.getRandomValues(new Uint32Array(2))], edits: new Uint32Array(0), time: 0 };
   game = await Craft4k();
   // let the loading screen draw before the world is made
@@ -112,6 +118,7 @@ async function save() {
   lastSave = performance.now();
   dirty = false;
   try {
+    if (unread) throw new Error('the stored world can\'t be read');
     await store('readwrite', s => s.put({ seed: saved.seed, edits: list, player, time: clock() }, 'world'));
     navigator.storage?.persist?.().catch(() => {});   // so the browser doesn't clear the world to make room
   } catch {
@@ -296,7 +303,8 @@ canvas.addEventListener('pointermove', e => {
 });
 const lookUp = e => {
   looks.delete(e.pointerId);
-  if (e.pointerType === 'mouse') stopRepeat('mouse' + e.button);
+  // a mouse sends this once, for the last of its buttons to be let go
+  if (e.pointerType === 'mouse') { stopRepeat('mouse0'); stopRepeat('mouse2'); }
 };
 canvas.addEventListener('pointerup', lookUp);
 canvas.addEventListener('pointercancel', lookUp);
@@ -319,17 +327,22 @@ addEventListener('blur', () => keys.clear());
 // A D-pad walks and turns, with Select held it looks up and down, so a
 // controller without sticks can play too.
 const TURN = 14;
-const padHeld = new Set();
+const padHeld = new Map();   // button held → what letting it go does
 function readPad() {
   const move = { x: 0, y: 0, jump: false, used: false };
-  const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
+  // while Help is open, a controller only presses its button
+  const pads = $('about').hidden ? [...(navigator.getGamepads?.() || [])].filter(Boolean) : [];
   const standard = pads.filter(p => p.mapping === 'standard');
   let lookX = 0, lookY = 0, select = false, up = 0, turn = 0;
   const dead = v => Math.abs(v) < 0.2 ? 0 : v;
+  const stillHeld = new Set();
+  // the D-pad or left stick that a standard pad reports: the raw copy's axes
+  // are the same one, and would count it twice
+  const told = standard.some(p => dead(p.axes[0] || 0) || dead(p.axes[1] || 0) || [12, 13, 14, 15].some(i => p.buttons[i]?.pressed));
   for (const pad of pads) {
     const std = pad.mapping === 'standard';
     // a raw pad's axes are its D-pad
-    if (!std) {
+    if (!std && !told) {
       const ax = pad.axes;
       if (Math.abs(ax[1] || 0) > 0.5) up -= Math.sign(ax[1]);
       if (Math.abs(ax[0] || 0) > 0.5) turn += Math.sign(ax[0]);
@@ -351,15 +364,18 @@ function readPad() {
     move.jump ||= pressed(0);
     if (pressed(0) || pressed(b.prev) || pressed(b.next) || b.place.some(pressed) || b.dig.some(pressed)) move.used = true;
     const edge = (what, down, on, off) => {
+      if (!down) return;
       const key = `${pad.index}:${what}`;
-      if (down && !padHeld.has(key)) { padHeld.add(key); on(); }
-      else if (!down && padHeld.has(key)) { padHeld.delete(key); off?.(); }
+      stillHeld.add(key);
+      if (!padHeld.has(key)) { padHeld.set(key, off); on(); }
     };
     edge('place', b.place.some(pressed), () => startRepeat(`pad${pad.index}place`, placeBlock), () => stopRepeat(`pad${pad.index}place`));
     edge('dig', b.dig.some(pressed), () => startRepeat(`pad${pad.index}break`, breakBlock), () => stopRepeat(`pad${pad.index}break`));
     edge('prev', pressed(b.prev), () => pick(held - 1));
     edge('next', pressed(b.next), () => pick(held + 1));
   }
+  // let go, or its controller went away
+  for (const [key, off] of padHeld) if (!stillHeld.has(key)) { padHeld.delete(key); off?.(); }
   if (select) { lookY -= up; up = 0; }
   lookX += turn;
   move.y -= up;

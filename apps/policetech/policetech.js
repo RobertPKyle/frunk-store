@@ -338,15 +338,16 @@ function source([name, year, link]) {
   return button;
 }
 
-async function renderAgency() {
-  const a = agency, section = $('detail');
+function whereabouts(a) {
   const covers = a.level === STATE ? stateOf(a.county).name : a.level === COUNTY ? countyOf(a) : '';
   const far = place && a.level !== STATE ? `, ${distance(haversine(place.lat, place.lon, a.place.lat, a.place.lon))} away` : '';
+  return `${covers ? `Covers ${covers}. ` : ''}Based in ${a.place.name}, ${a.place.state}${far}. ${a.kinds} of ${KINDS.length} kinds on record.`;
+}
+
+async function renderAgency() {
+  const a = agency, section = $('detail');
   const body = el('div', {}, none('Loading the records…'));
-  section.replaceChildren(
-    el('h1', { textContent: a.name }),
-    el('p', { className: 'where', textContent: `${covers ? `Covers ${covers}. ` : ''}Based in ${a.place.name}, ${a.place.state}${far}. ${a.kinds} of ${KINDS.length} kinds on record.` }),
-    body);
+  section.replaceChildren(el('h1', { textContent: a.name }), el('p', { className: 'where', textContent: whereabouts(a) }), body);
   let entries;
   try {
     entries = (await details(a.place.state))[a.id];
@@ -526,16 +527,23 @@ function setPlace(p) {
   before = null;
   showAll = false;
   $('placeBtn').textContent = p.name;
+  // The car's location can arrive while someone reads about an agency. That
+  // stays open and in view, and Back leads to the car.
+  const reading = !!(town || agency);
   if (!map) startMap();
   else {
     you.setLngLat([p.lon, p.lat]);
-    toPlace();
+    if (!reading) map.jumpTo(atPlace());
+    else {
+      before = atPlace();
+      if (agency) $('detail').querySelector('.where').textContent = whereabouts(agency);
+    }
   }
-  if (map && data && !countyHere()) showCountry();
+  if (map && data && !reading && !countyHere()) showCountry();
   render();
 }
 
-const toPlace = () => map.jumpTo({ center: [place.lon, place.lat], zoom: closeUp() ? map.getZoom() : START_ZOOM });
+const atPlace = () => ({ center: [place.lon, place.lat], zoom: closeUp() ? map.getZoom() : START_ZOOM });
 
 // The picker. A fix still on its way must not replace what's picked there.
 async function choose(options) {
@@ -543,6 +551,7 @@ async function choose(options) {
   if (!p) return;
   asked++;
   locating = '';
+  if (town || agency) open(null, null);
   setPlace(p);
 }
 
@@ -585,7 +594,7 @@ $('backBtn').onclick = back;
 $('inBtn').onclick = () => map?.zoomIn({ duration: reduceMotion ? 0 : 250 });
 $('outBtn').onclick = () => map?.zoomOut({ duration: reduceMotion ? 0 : 250 });
 $('allBtn').onclick = () => { if (map) showCountry(); };
-$('youBtn').onclick = () => { if (map && place) { before = null; open(null, null); toPlace(); } };
+$('youBtn').onclick = () => { if (map && place) { before = null; open(null, null); map.jumpTo(atPlace()); } };
 addEventListener('online', () => { if (baseRetry) retryBase(); });
 
 // ---------- start ----------

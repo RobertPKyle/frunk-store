@@ -75,7 +75,7 @@ export function appPage(shell, catalog, id, dir = here) {
 // The home page, the legal pages and every app on the grid
 export function sitemap(catalog) {
   const apps = catalog.apps.filter(a => !a.unlisted);
-  const newest = apps.map(a => a.updated || a.added).sort().at(-1);
+  const newest = apps.map(a => a.updated || a.added).filter(Boolean).sort().at(-1);   // the oldest apps have no date
   const url = (loc, lastmod) => `  <url><loc>${esc(loc)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`;
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

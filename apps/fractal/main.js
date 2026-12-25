@@ -115,7 +115,8 @@ async function renderFrame(quality) {
 }
 
 async function requestRender(quality = 1) {
-  if (busy) { queued = Math.min(queued ?? quality, quality); return; }
+  if (!engine) return;   // still starting: the first frame comes once it has
+  if (busy) { queued = quality; return; }
   busy = true;
   try { await renderFrame(quality); }
   catch (e) { fail('Render failed: ' + e.message); }
@@ -164,6 +165,7 @@ let lastTap = { t: 0, x: 0, y: 0 };
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY, x0: e.offsetX, y0: e.offsetY, t0: performance.now() });
+  if (pointers.size > 1) for (const p of pointers.values()) p.pinch = true;   // no tap, even if one finger stays put
 });
 
 canvas.addEventListener('pointermove', e => {
@@ -193,7 +195,7 @@ function endPointer(e) {
   const p = pointers.get(e.pointerId);
   pointers.delete(e.pointerId);
   if (!p || pointers.size) return;
-  const isTap = Math.hypot(e.offsetX - p.x0, e.offsetY - p.y0) < 12 && performance.now() - p.t0 < 300;
+  const isTap = !p.pinch && Math.hypot(e.offsetX - p.x0, e.offsetY - p.y0) < 12 && performance.now() - p.t0 < 300;
   if (!isTap) return;
   const now = performance.now();
   if (now - lastTap.t < 350 && Math.hypot(e.offsetX - lastTap.x, e.offsetY - lastTap.y) < 40) {
@@ -227,22 +229,25 @@ itersBtn.onclick = () => {
 };
 
 // --- Gamepad: left stick pans, A / right trigger zoom in, B / left trigger zoom out ---
-// The car lists each controller twice: the raw device (A 0, B 1) and a "Tesla
-// Virtual Gamepad" copy with the standard layout (A 1, B 0). Read only the
-// standard one when there is one; triggers exist only there.
+// The car lists each controller twice: the raw device and a "Tesla Virtual
+// Gamepad" copy with the standard layout. A phone is a standard pad too. Read
+// only the standard ones when there are any; triggers exist only there.
 
 let padLoop = false;
 function pollPad(prev) {
-  const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
-  const pad = pads.find(p => p.mapping === 'standard') || pads[0];
-  if (!pad) { padLoop = false; return; }
+  const all = [...(navigator.getGamepads?.() || [])].filter(Boolean);
+  if (!all.length) { padLoop = false; return; }
+  const pads = all.filter(p => p.mapping === 'standard'), standard = pads.length > 0;
   const now = performance.now(), dt = Math.min(0.05, (now - prev) / 1000);
   const dead = v => (Math.abs(v) < 0.15 ? 0 : v);
-  const sx = dead(pad.axes[0] || 0), sy = dead(pad.axes[1] || 0);
-  const standard = pad.mapping === 'standard';
-  const [a, b] = standard ? [1, 0] : [0, 1];
-  const zin = pad.buttons[a]?.pressed || (standard && (pad.buttons[7]?.value || 0) > 0.2);
-  const zout = pad.buttons[b]?.pressed || (standard && (pad.buttons[6]?.value || 0) > 0.2);
+  let sx = 0, sy = 0, zin = false, zout = false;
+  for (const pad of standard ? pads : all) {
+    const [a, b] = window.__frunkPad?.swapped?.(pad) ? [1, 0] : [0, 1];
+    sx += dead(pad.axes[0] || 0);
+    sy += dead(pad.axes[1] || 0);
+    zin ||= pad.buttons[a]?.pressed || (standard && (pad.buttons[7]?.value || 0) > 0.2);
+    zout ||= pad.buttons[b]?.pressed || (standard && (pad.buttons[6]?.value || 0) > 0.2);
+  }
   if (sx || sy || zin || zout) {
     const speed = canvas.clientWidth * 0.8 * dt;
     view.cx += sx * speed * view.scale;
@@ -253,9 +258,11 @@ function pollPad(prev) {
   }
   requestAnimationFrame(() => pollPad(now));
 }
-addEventListener('gamepadconnected', () => {
+function startPads() {
   if (!padLoop) { padLoop = true; pollPad(performance.now()); }
-});
+}
+addEventListener('gamepadconnected', startPads);
+startPads();   // one pressed while the page was loading has been told of already
 
 // --- Start ---
 

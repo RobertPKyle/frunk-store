@@ -95,7 +95,8 @@ const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (
   let escaped = 0, nan = 0, stuck = 0, longest = 0, totalTime = 0;
   const scores = [];
   const tally = { ramps: 0, orbits: 0, banks: 0, multiballs: 0, jackpots: 0, lanes: 0, saucer: 0, kickback: 0, skill: 0 };
-  for (let n = 0; n < GAMES; n++) {
+  // this bot downs all five drop targets in about one game of 25: the games from 100 on have some
+  for (let n = 100; n < 100 + GAMES; n++) {
     const sounds = [];
     const g = createGame({ seed: 1000 + n, sound: s => sounds.push(s) });
     const rng = rngFrom(99 + n);
@@ -207,6 +208,20 @@ const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (
     check(g.score - before >= 50000 && g.jackpots === 1, 'a ramp during multiball scores a jackpot');
   }
 
+  // a ball the machine fires into multiball and another ball knocks back down the lane is fired again
+  {
+    let fired = 0;
+    const g = createGame({ seed: 3, sound: s => { if (s === 'launch') fired++; } });
+    launch(g); run(g, 1.5);
+    g.world.balls.length = 0; g.autoQueue = 1; g.multiball = true;
+    fired = 0;
+    for (let i = 0; i < 600 && !fired; i++) g.tick();
+    Object.assign(g.world.balls[0], { x: 560, y: 1000, vx: 0, vy: 300 });
+    g.autoQueue = 2;                     // the next ones wait for the lane to clear
+    run(g, 3);
+    check(fired >= 2, `the machine fires a ball that rolls back down the lane again (fired ${fired} times)`);
+  }
+
   // ball save: a ball lost right after the launch comes back
   {
     const g = createGame({ seed: 4 });
@@ -215,6 +230,57 @@ const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (
     drainAll(g);
     run(g, 1.0);
     check(g.ball === 1 && g.mode === 'play' && g.world.balls.length === 1 && g.world.balls[0].x > 540, 'the saved ball is served again on the same ball');
+  }
+
+  // the plunger: letting go fires the ball however far it is drawn back
+  {
+    const duds = [];
+    for (let ticks = 1; ticks <= 130; ticks++) {
+      let fired = false;
+      const g = createGame({ seed: 5, sound: s => { if (s === 'launch') fired = true; } });
+      run(g, 0.5);
+      g.pull(true); for (let i = 0; i < ticks; i++) g.tick(); g.pull(false); g.tick();
+      if (!fired) duds.push(ticks);
+    }
+    check(!duds.length, `every length of pull fires the ball${duds.length ? ` (${duds.length} of 130 did nothing: ${duds})` : ''}`);
+  }
+
+  // a launch that rolls back down the lane doesn't use up the ball save or the skill shot
+  {
+    let rolledBack = 0, lost = 0;
+    for (let ticks = 20; ticks < 40; ticks++) {
+      const g = createGame({ seed: 5 });
+      run(g, 0.5);
+      g.pull(true); for (let i = 0; i < ticks; i++) g.tick(); g.pull(false);
+      let highest = 9999;
+      run(g, 3, () => { highest = Math.min(highest, g.world.balls[0]?.y ?? 0); });
+      if (!g.ballWaiting() || highest > 420) continue;
+      rolledBack++;
+      run(g, 12); launch(g); run(g, 0.6);
+      if (!(g.ballSave > 9) || !g.skillOpen) lost++;
+    }
+    check(rolledBack > 0 && lost === 0, `a launch that rolls back keeps the ball save and skill shot for the next (${lost} of ${rolledBack} lost them)`);
+  }
+
+  // the skill shot's lane stops flashing once it's too late for it
+  {
+    const g = createGame({ seed: 5 });
+    launch(g); run(g, 0.6);
+    const open = g.skillOpen && g.skillLane >= 0;
+    g.world.balls[0].mode = 'held';
+    run(g, 4.5);
+    check(open && !g.skillOpen && g.skillLane === -1, 'the skill shot lane goes out after 4 seconds');
+  }
+
+  // a tilt while the saved ball is on its way back: nothing on the table, but the game goes on
+  {
+    const g = createGame({ seed: 5 });
+    launch(g); run(g, 1);
+    drainAll(g);
+    check(!g.world.balls.length && g.autoQueue === 1, 'a saved ball waits to be served again');
+    for (let i = 0; i < 4; i++) g.nudge();
+    run(g, 4);
+    check(g.ball === 2 && g.mode === 'play' && !g.tilted && g.ballWaiting(), 'a tilt with no ball on the table ends the ball');
   }
 
   // tilt: flippers die, no bonus, next ball

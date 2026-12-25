@@ -11,7 +11,7 @@
 
 import { clamp } from './engine/rng.js';
 import * as G from './genome.js';
-import { TIME, LIMITS, ECOLOGY, FOOD_SINK, FOOD_REST } from './sim.js';
+import { TIME, LIMITS, LURKER, ECOLOGY, FOOD_SINK, FOOD_REST } from './sim.js';
 
 // Calibration constants, tuned against the live simulation by
 // test/calibrate.mjs. Exported so that harness can sweep them.
@@ -66,6 +66,7 @@ export function catchUp(sim, days) {
     forage(state, night, STEP, rng);
     reproduceAndDie(state, rng);
     predate(state, night, STEP, rng);
+    starve(state, STEP);
     sim.ensureSurvival();
 
     if (state.creatures.length > peakPop) peakPop = state.creatures.length;
@@ -217,6 +218,18 @@ function predate(state, night, dd, rng) {
     alive.push(p);
   }
   state.darters = alive;
+}
+
+// A lurker's hunting needs positions, which this model does not have, but its
+// hunger does not. Left out altogether, one came back from a month away with
+// the same age and energy it had when the tank was closed.
+function starve(state, dd) {
+  for (var i = state.lurkers.length - 1; i >= 0; i--) {
+    var L = state.lurkers[i];
+    L.age += dd;
+    L.energy -= LURKER.upkeep * dd;
+    if (L.energy <= 0) state.lurkers.splice(i, 1);
+  }
 }
 
 function scatter(state, rng) {

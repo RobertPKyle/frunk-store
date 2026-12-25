@@ -25,6 +25,10 @@
 // weapon, Q swaps between your gun and the missile weapon you carry, Tab is
 // the map, Esc the menu, Enter picks in it, F2 saves, F3 loads, F5 cycles
 // the detail level, F6 quicksaves (after the first save), F9 quickloads.
+//
+// The menu Esc opens takes an Esc still down 60 ms later as a second press, and
+// asked at once whether to quit, with Yes lit for the bottom button. So Start
+// taps Esc however long it's held, and the page lets that key go sooner.
 import { dosGame } from '../_shared/dosgame.js';
 
 const file = lines => new TextEncoder().encode(lines.join('\r\n') + '\r\n');
@@ -52,12 +56,13 @@ const CONFIG = file([
   'SecretPassword 7d7e4a2d3b6a0319554654231c',
 ]);
 
-dosGame({
+const game = dosGame({
   id: 'rott',
   title: 'Rise of the Triad',
   memsize: 16,
   dir: 'ROTT',
   exe: 'ROTT.EXE',
+  quick: ['escape'],
   seed: { 'ROTT/SOUND.ROT': SOUND, 'ROTT/CONFIG.ROT': CONFIG },
   pad: {
     a: ['lctrl', 'enter'],      // fire; OK in the menus
@@ -70,7 +75,7 @@ dosGame({
     rt: ['lctrl'],              // fire
     rx: [['comma'], ['period']],      // the right stick strafes
     ry: [['pageup'], ['pagedown']],   // and looks up and down
-    start: ['escape'],
+    start: () => { game.tapKey('escape'); return []; },
     back: ['f6'],               // quicksave (the first time, the save menu)
   },
 });

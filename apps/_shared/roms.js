@@ -302,27 +302,31 @@ export async function findQuakeFile(name, bytes) {
 // told apart from the shareware one by its second episode.
 export const MAX_DUKE_FILE = 80e6;   // what one phone code carries
 
-// The names in a GRP, or null when it isn't one
+// The names in a GRP, null when it isn't one, or 'cut' when it ends before
+// its last file does (a copy that broke off, which would stop the game)
 export function grpFiles(bytes) {
   if (bytes.length < 16 || String.fromCharCode(...bytes.subarray(0, 12)) !== 'KenSilverman') return null;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const n = v.getUint32(12, true);
-  if (16 + n * 16 > bytes.length) return null;
+  if (16 + n * 16 > bytes.length) return 'cut';
   const names = [];
+  let end = 16 + n * 16;
   for (let i = 0; i < n; i++) {
     const raw = bytes.subarray(16 + i * 16, 16 + i * 16 + 12);
-    const end = raw.indexOf(0);
-    names.push(String.fromCharCode(...raw.subarray(0, end < 0 ? 12 : end)).toUpperCase());
+    const nul = raw.indexOf(0);
+    names.push(String.fromCharCode(...raw.subarray(0, nul < 0 ? 12 : nul)).toUpperCase());
+    end += v.getUint32(16 + i * 16 + 12, true);
   }
-  return names;
+  return end > bytes.length ? 'cut' : names;
 }
 
 // Which file it is ('DUKE3D.GRP' or 'DUKE.RTS'), 'shareware' for the
-// shareware episode's GRP, or null
+// shareware episode's GRP, 'cut' for part of one, or null
 export function dukePath(name, bytes) {
   const file = name.replace(/^.*\//, '').toUpperCase();
   if (file.endsWith('.RTS') && at(bytes, 0, [0x49, 0x57, 0x41, 0x44])) return 'DUKE.RTS';   // IWAD
   const names = grpFiles(bytes);
+  if (names === 'cut') return 'cut';
   if (!names || !names.includes('E1L1.MAP')) return null;
   return names.includes('E2L1.MAP') ? 'DUKE3D.GRP' : 'shareware';
 }
@@ -331,8 +335,7 @@ export function dukePath(name, bytes) {
 // { name } when it may be part of the game, or null
 export async function findDukeFile(name, bytes) {
   if (isZip(bytes)) return { name };
-  const path = dukePath(name, bytes);
-  return path && path !== 'shareware' ? { name } : null;
+  return ['DUKE3D.GRP', 'DUKE.RTS'].includes(dukePath(name, bytes)) ? { name } : null;
 }
 
 // ---------- Heroes of Might and Magic II (fheroes2) ----------
@@ -352,9 +355,20 @@ export function heroesPath(name) {
   return null;
 }
 
+// An AGG starts with how many files it holds, and ends with their names in 15
+// bytes each. A copy that broke off doesn't, and would stop the game.
+export function cutAgg(name, bytes) {
+  if (!/\.agg$/i.test(name)) return false;
+  const n = bytes[0] | bytes[1] << 8, at = bytes.length - 15 * n;
+  if (!n || at < 2 + 12 * n) return true;
+  let good = 0;
+  for (let i = 0; i < n; i++) if (/^[!-~]+\.[!-~]+\0/.test(String.fromCharCode(...bytes.subarray(at + 15 * i, at + 15 * i + 15)))) good++;
+  return good < n / 2;
+}
+
 // Checks a file the player picked (zips are checked on the car):
 // { name } when it may be part of the game, or null
 export async function findHeroesFile(name, bytes) {
   if (isZip(bytes)) return { name };
-  return heroesPath(name) && bytes.length ? { name } : null;
+  return heroesPath(name) && bytes.length && !cutAgg(name, bytes) ? { name } : null;
 }

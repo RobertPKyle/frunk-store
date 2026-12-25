@@ -1,19 +1,23 @@
 // "Open now?" for the common forms of OpenStreetMap opening_hours:
 //   24/7 · 08:00-20:00 · Mo-Fr 08:00-18:00; Sa 09:00-14:00; Su off
 //   Mo-Sa 11:00-15:00,17:00-21:00 · Fr-Sa 05:30-02:00 (past midnight)
+//   Mo-Sa 08:00-20:00; Su,PH off (public holidays, kept next to the week)
 // Anything else (months, weeks, open ends, comments, "||") gives null, so the
-// app shows the hours as written instead of guessing. Holiday rules (PH, SH)
-// are skipped.
+// app shows the hours as written instead of guessing. School holidays (SH) are
+// skipped.
 
 export const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+const PH = 7;   // public holidays come after the seven days
 const DAY = '(?:Mo|Tu|We|Th|Fr|Sa|Su)';
-const DAY_LIST = new RegExp(`^(${DAY}(?:-${DAY})?(?:\\s*,\\s*${DAY}(?:-${DAY})?)*)\\s*:?\\s*(.*)$`);
-const HOLIDAY = /^(PH|SH)\b/;
+const PART = `(?:${DAY}(?:-${DAY})?|PH|SH)`;
+const DAY_LIST = new RegExp(`^(${PART}(?:\\s*,\\s*${PART})*)\\s*:?\\s*(.*)$`);
 const RANGE = /^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/;
 
 function days(list) {
   const out = new Set();
   for (const part of list.split(',')) {
+    if (/SH/.test(part)) continue;
+    if (/PH/.test(part)) { out.add(PH); continue; }
     const [a, b = a] = part.trim().split('-').map(d => DAYS.indexOf(d));
     // Ranges can wrap past Sunday: Fr-Tu
     for (let d = a; ; d = (d + 1) % 7) { out.add(d); if (d === b) break; }
@@ -37,24 +41,30 @@ function ranges(text) {
 }
 
 // One list of [open, close] minutes per day, Monday first. A close past
-// 1440 runs into the next day.
+// 1440 runs into the next day. `holiday` on it is the list for public holidays,
+// when there's a rule for them.
 export function parseHours(text) {
   if (!text) return null;
   text = text.trim();
   if (text === '24/7') return DAYS.map(() => [[0, 1440]]);
   if (/["|]/.test(text)) return null;
-  const week = DAYS.map(() => null);
+  const week = Array(PH + 1).fill(null);
   for (let rule of text.split(';')) {
     rule = rule.trim();
-    if (!rule || HOLIDAY.test(rule)) continue;
+    if (!rule) continue;
     const m = rule.match(DAY_LIST);
     const on = m ? days(m[1]) : DAYS.map((_, i) => i);
     const times = ranges(m ? m[2] : rule);
+    if (!times && on.every(d => d === PH)) continue;   // "PH open", "SH Mo-Fr 10:00-12:00": the week still holds
     if (!times) return null;
     for (const d of on) week[d] = times;   // a later rule replaces earlier ones for its days
   }
+  const holiday = week.pop();
+  if (!week.some(Boolean)) return null;   // just "PH off" says nothing about the week
   // Days no rule mentions are closed
-  return week.map(t => t || []);
+  const out = week.map(t => t || []);
+  if (holiday) out.holiday = holiday;
+  return out;
 }
 
 // The week's opening times laid out on one line, so an opening that runs
@@ -78,11 +88,13 @@ function stretches(week) {
   return merged;
 }
 
-// now = { day: 0-6 (Monday first), min: minutes since midnight }
+// now = { day: 0-6 (Monday first), min: minutes since midnight, holidays: which
+// days around now are public holidays }
 // -> { open, always } or { open, at: { day, min } } where at is when it
 // closes (if open) or next opens (if closed; null if never)
 export function openState(week, now) {
   const W = 7 * 1440, t = now.day * 1440 + now.min;
+  if (week.holiday) week = week.map((day, d) => (now.holidays?.includes(d) ? week.holiday : day));
   const list = stretches(week);
   if (!list.length) return { open: false, at: null };
   if (list.length === 1 && list[0][1] - list[0][0] >= W) return { open: true, always: true };

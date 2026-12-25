@@ -219,6 +219,9 @@ async function play() {
   $('start').hidden = true;
   $('player').hidden = false;
   alive();
+  // The game reads its high scores from localStorage unasked. A private window
+  // denies the page that inside the hub, so there they last for this visit only.
+  try { void localStorage.length; } catch { Object.defineProperty(window, 'localStorage', { value: {} }); }
   try {
     await loadScript('game/rogue.js');
     rogue = window.gameRun({

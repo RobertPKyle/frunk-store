@@ -9,7 +9,8 @@ Game (game.js, index.html, data/, imgs/)
   The Pokémon data (data/pokedex.json) is based on Mario Tormo Romero's
   Complete Pokémon Dataset on Kaggle, as Squirdle's README says. The name
   lists (data/de.json, fr.json, ja.json, ko.json) and the hint pictures
-  (imgs/) are Squirdle's, unchanged.
+  (imgs/) are Squirdle's. Hatterene's weight and ten misspelled or mixed-up
+  names (two German, seven Japanese, one Korean) are corrected here.
 
   This is a modified version. game.js and index.html are a rewrite of
   Squirdle's pages and scripts (index.html, daily.html, filters.html,

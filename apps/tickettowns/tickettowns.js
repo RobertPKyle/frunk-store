@@ -80,7 +80,8 @@ const count = (n, one, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many
 
 function percent(share) {
   const p = share * 100;
-  return p >= 9.95 ? `${Math.round(p)}%` : p < 0.1 ? '<0.1%' : `${p.toFixed(1)}%`;
+  // Just under 10% is rounded down, as on the signs: only a share of 10% says 10
+  return p >= 10 ? `${Math.round(p)}%` : p < 0.1 ? '<0.1%' : `${Math.min(9.9, p).toFixed(1)}%`;
 }
 // Amounts are in thousands of dollars
 const cut = (n, digits) => String(+n.toFixed(digits));
@@ -111,7 +112,8 @@ async function load() {
     const towns = [];
     for (const [state, { counties, towns: list }] of Object.entries(all.states)) {
       for (const [name, county, lat, lon, people, year, fines, policing, ...rest] of list) {
-        const parts = [fines, ...rest], own = parts.reduce((a, b) => a + b, 0), share = fines / own;
+        // A minus (a loss on investments, say) isn't money raised. Counted, the other parts would add up to more than the whole.
+        const parts = [fines, ...rest].map(k => Math.max(0, k)), own = parts.reduce((a, b) => a + b, 0), share = fines / own;
         towns.push({ id: towns.length, name, state, county: counties[county], lat, lon, people, year, fines, policing, parts, share, each: people ? fines * 1000 / people : 0, ticket: share >= TICKET && fines >= LEAST });
       }
     }
@@ -289,9 +291,10 @@ function renderAround() {
   $('list').replaceChildren(...parts);
 }
 
+const whereabouts = t => [t.county, t.state === 'DC' ? '' : stateNames.get(t.state), place && `${distance(away(place, t))} away`].filter(Boolean).join(', ');
+
 function renderTown() {
   const t = town, total = t.parts.reduce((a, b) => a + b, 0), state = stateNames.get(t.state);
-  const where = [t.county, t.state === 'DC' ? '' : state].filter(Boolean).join(', ');
   const facts = [], fact = (big, text) => facts.push(el('li', {}, el('b', { textContent: big }), text));
   fact(money(t.fines), `in fines in fiscal year ${t.year}.`);
   if (t.people) fact(dollars(t.each), `for each of its ${count(t.people, 'resident')}. People driving through pay fines too, so this isn't what each resident paid.`);
@@ -316,7 +319,7 @@ function renderTown() {
   });
   $('detail').replaceChildren(
     el('h1', { textContent: t.name }),
-    el('p', { className: 'where', textContent: `${where}${place ? `, ${distance(away(place, t))} away` : ''}` }),
+    el('p', { className: 'where', textContent: whereabouts(t) }),
     el('div', { className: 'sum' }, limit(t.share), el('div', {},
       line(`of the money ${t.name} raised itself came from fines.`),
       line(`A typical US town gets ${percent(data.typical)}.`))),
@@ -466,13 +469,19 @@ function setPlace(p) {
   if (!map) startMap();
   else {
     you.setLngLat([p.lon, p.lat]);
-    toPlace();
+    if (!town) map.jumpTo(atPlace());
+    else {
+      // The car's location can arrive while someone reads about a town. That
+      // stays open and in view, and Back leads to the car.
+      before = atPlace();
+      $('detail').querySelector('.where').textContent = whereabouts(town);
+    }
   }
-  if (map && data && !stateHere()) showCountry();
+  if (map && data && !town && !stateHere()) showCountry();
   render();
 }
 
-const toPlace = () => map.jumpTo({ center: [place.lon, place.lat], zoom: closeUp() ? map.getZoom() : START_ZOOM });
+const atPlace = () => ({ center: [place.lon, place.lat], zoom: closeUp() ? map.getZoom() : START_ZOOM });
 
 // The picker. A fix still on its way must not replace what's picked there.
 async function choose(options) {
@@ -480,6 +489,7 @@ async function choose(options) {
   if (!p) return;
   asked++;
   locating = '';
+  if (town) open(null);
   setPlace(p);
 }
 
@@ -529,7 +539,7 @@ $('backBtn').onclick = back;
 $('inBtn').onclick = () => map?.zoomIn({ duration: reduceMotion ? 0 : 250 });
 $('outBtn').onclick = () => map?.zoomOut({ duration: reduceMotion ? 0 : 250 });
 $('allBtn').onclick = () => { if (map) showCountry(); };
-$('youBtn').onclick = () => { if (map && place) { before = null; open(null); toPlace(); } };
+$('youBtn').onclick = () => { if (map && place) { before = null; open(null); map.jumpTo(atPlace()); } };
 addEventListener('online', () => { if (baseRetry) retryBase(); });
 
 // ---------- start ----------

@@ -111,17 +111,26 @@ const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 function localNow() {
   const tz = place?.tz || (/^Here\b/.test(place?.name || '') ? undefined : null);
   if (tz === null) return null;
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone: tz, weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
-  }).formatToParts(new Date()).map(p => [p.type, p.value]));
-  return { day: DAY_NAMES.indexOf(parts.weekday), min: +parts.hour * 60 + +parts.minute };
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, weekday: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+  });
+  const parts = Object.fromEntries(format.formatToParts(new Date()).map(p => [p.type, p.value]));
+  const day = DAY_NAMES.indexOf(parts.weekday), holidays = [];
+  // New Year's Day is a public holiday nearly everywhere, and Christmas outside
+  // Asia. The others depend on the country, so only the table can tell. Starts
+  // with yesterday, whose late hours can run past midnight.
+  for (let d = -1; d < 6; d++) {
+    const date = new Date(Date.UTC(+parts.year, +parts.month - 1, +parts.day + d)).toISOString().slice(5, 10);
+    if (date === '01-01' || (date === '12-25' && !/^Asia\//.test(format.resolvedOptions().timeZone))) holidays.push((day + d + 7) % 7);
+  }
+  return { day, min: +parts.hour * 60 + +parts.minute, holidays };
 }
 
 // -> { text, cls } for "Open · closes 9 PM", or null when the hours are unknown
 function stateText(s, now) {
   if (!s) return null;
   if (s.always) return { text: 'Open 24 hours', cls: 'open' };
-  const when = at => (at.day === now.day ? clock(at.min) : `${DAY_NAMES[at.day]} ${clock(at.min)}`);
+  const when = at => (at.day === now.day && s.in < 1440 ? clock(at.min) : `${DAY_NAMES[at.day]} ${clock(at.min)}`);
   if (s.open) return s.in <= 30 ? { text: `Closes soon · ${clock(s.at.min)}`, cls: 'soon' } : { text: `Open · closes ${when(s.at)}`, cls: 'open' };
   if (!s.at) return { text: 'Closed', cls: 'closed' };
   return s.in <= 60 ? { text: `Opens soon · ${clock(s.at.min)}`, cls: 'soon' } : { text: `Closed · opens ${when(s.at)}`, cls: 'closed' };
@@ -205,9 +214,10 @@ function renderList() {
   $('list').replaceChildren(...items);
   const where = radii()[settings.radius][0];
   const what = settings.group === 'all' ? 'places' : GROUPS[settings.group].label.toLowerCase();
+  const one = { places: 'place', restrooms: 'restroom', shops: 'shop' }[what] || what;
   const openNow = list.filter(p => p.state?.open).length;
   $('summary').textContent = list.length
-    ? `${list.length} ${what} within ${where}${openNow ? ` · ${openNow} open now` : ''}${list.length > 150 ? ' · closest 150 shown' : ''}${Date.now() - fetchedAt > 3600_000 ? ` · list from ${ago(fetchedAt)}` : ''}${via ? ` · Powered by ${via}` : ''}`
+    ? `${list.length} ${list.length === 1 ? one : what} within ${where}${openNow ? ` · ${openNow} open now` : ''}${list.length > 150 ? ' · closest 150 shown' : ''}${Date.now() - fetchedAt > 3600_000 ? ` · list from ${ago(fetchedAt)}` : ''}${via ? ` · Powered by ${via}` : ''}`
     : '';
   if (places.length && !list.length) setMsg(note || `No ${what} found within ${where}. Try a wider distance.`);
   else if (places.length) setMsg(note);
@@ -325,10 +335,11 @@ new ResizeObserver(draw).observe(canvas);
 // ---------- details ----------
 
 function hoursTable(week, now) {
-  const rows = week.map((day, d) => {
+  const today = now && (week.holiday && now.holidays.includes(now.day) ? 7 : now.day);
+  const rows = [...week, ...(week.holiday ? [week.holiday] : [])].map((day, d) => {
     const text = day.length ? day.map(([a, b]) => (b - a >= 1440 ? '24 hours' : `${clock(a)} – ${clock(b)}`)).join(', ') : 'Closed';
-    const tr = el('tr', {}, el('td', { textContent: DAY_NAMES[d] }), el('td', { textContent: text }));
-    if (now && d === now.day) tr.className = 'today';
+    const tr = el('tr', {}, el('td', { textContent: DAY_NAMES[d] || 'Holidays' }), el('td', { textContent: text }));
+    if (d === today) tr.className = 'today';
     return tr;
   });
   return el('table', { className: 'hours' }, el('tbody', {}, ...rows));
@@ -417,8 +428,8 @@ async function findAndShow(force) {
   const key = `${snap(place.lat)},${snap(place.lon)}`;
   const cache = store.get(CACHE_KEY) || [];
   const hit = cache.find(c => c.key === key && c.r >= r);
-  selected = null;
-  closeDetail();
+  // A refresh leaves the open place up: its code may be being scanned
+  if (!force) { selected = null; closeDetail(); }
   note = '';
   if (hit && !force && Date.now() - hit.fetched < STALE) {
     places = hit.places;
@@ -428,8 +439,10 @@ async function findAndShow(force) {
     setMsg('Asking OpenStreetMap what\'s nearby… The first look at a new spot can take a minute or two.');
     // A refresh leaves the list up, as it may not get through
     if (!hit) {
+      places = [];
       $('list').replaceChildren();
       $('summary').textContent = '';
+      draw();
     }
     try {
       const found = await fetchPlaces(place.lat, place.lon, r, force);
@@ -465,6 +478,9 @@ async function findAndShow(force) {
   showPlace();
   renderList();
   draw();
+  if (!selected || $('detail').hidden) return;
+  if (places.some(p => p.id === selected)) open(selected, true);
+  else { selected = null; closeDetail(); }
 }
 
 // Open and closed change with the clock
@@ -483,20 +499,32 @@ function setPlace(p) {
   load();
 }
 
+async function choose(options) {
+  const p = await pickPlace(options);
+  if (!p) return;
+  asked++;
+  setPlace(p);
+}
+
 // At start, a car with no fix yet stays on the saved place. A tap on Here asks.
+// A place picked meanwhile wins over a location that arrives late.
+let asked = 0;
 function locate(quiet) {
-  if (!navigator.geolocation) { pickPlace().then(setPlace); return; }
+  if (!navigator.geolocation) { choose(); return; }
+  const mine = ++asked;
   setMsg('Finding this car\'s location…');
   navigator.geolocation.getCurrentPosition(
     pos => {
+      if (mine !== asked) return;
       const p = herePlace(pos.coords.latitude, pos.coords.longitude);
       savePlace(p);
       setPlace(p);
     },
     err => {
+      if (mine !== asked) return;
       if (quiet === true && place) { showPlace(); load(); return; }
       setMsg('');
-      pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
+      choose({ required: !place, note: locationError(err) });
     },
     { timeout: 12000, maximumAge: 60_000 },
   );
@@ -552,7 +580,7 @@ $('unitsBtn').onclick = () => {
   load();
 };
 
-$('placeBtn').onclick = () => pickPlace().then(setPlace);
+$('placeBtn').onclick = () => choose();
 $('hereBtn').onclick = () => locate();
 addEventListener('online', () => { if (place && (note || !places.length)) load(true); });
 // A minute after the last look, ↻ asks again; before that the copy is fresh
@@ -567,5 +595,5 @@ $('refreshBtn').onclick = () => load(Date.now() - fetchedAt > 60_000);
   try { granted = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch {}
   if (granted) { locate(true); return; }
   if (place) { showPlace(); load(); return; }
-  setPlace(await pickPlace({ required: true }));
+  choose({ required: true });
 })();

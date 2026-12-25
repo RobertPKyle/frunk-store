@@ -69,16 +69,26 @@ function timed(level, fn) {
   return out;
 }
 
+// Runs fn with the clock held still. bestBySampling stops after some
+// milliseconds, so on a busy machine a bot asked the same thing twice may get
+// through fewer samples and choose another card, without having peeked.
+function clockHeld(fn) {
+  const at = performance.now();
+  performance.now = () => at;
+  try { return fn(); } finally { delete performance.now; }
+}
+
 // A bot must make the same choice whatever the cards it can't see: shuffle
 // those among their places and ask again with the same random numbers.
 // scramble(state) changes a copy in place; ask(state, level) is the bot's answer.
 function fairCheck(s, seat, scramble, ask) {
+  const answer = (t, level) => JSON.stringify(clockHeld(() => ask(t, level)));
   for (const level of [0, 1, 2]) {
-    const want = JSON.stringify(ask(structuredClone(s), level));
+    const want = answer(structuredClone(s), level);
     for (let i = 0; i < 3; i++) {
       const t = structuredClone(s);
       scramble(t);
-      if (JSON.stringify(ask(t, level)) !== want) return false;
+      if (answer(t, level) !== want) return false;
     }
   }
   return true;
@@ -541,8 +551,8 @@ function testEuchre({ ok, fail, rng, log, HANDS = 2000 }) {
           for (let o = 0; o < 4; o++) if (o !== seat) t.hands[o].push(...mixed.splice(0, sizes[o]));
           if (seat !== t.dealer && t.discarded !== null && !(keepUp && t.discarded === t.up)) t.discarded = mixed.pop();
           t.kitty = mixed;
-          const a = chooseMove(s, seat, lv, rng(1000 + tested));
-          const b = chooseMove(t, seat, lv, rng(1000 + tested));
+          const a = clockHeld(() => chooseMove(s, seat, lv, rng(1000 + tested)));
+          const b = clockHeld(() => chooseMove(t, seat, lv, rng(1000 + tested)));
           tested++;
           if (!same(a, b)) differ = `level ${lv} in ${s.phase}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`;
         }
@@ -1217,7 +1227,8 @@ function testCribbage({ ok, fail, rng, log, HANDS }) {
       while (s.phase === 'crib' || s.phase === 'peg') {
         const seat = crib.waiting(s)[0];
         if (seat === 1 && r() < 0.5) {
-          const want = [0, 1, 2].map(level => JSON.stringify(cribMove(structuredClone(s), 1, level, rng(n))));
+          const answers = t => clockHeld(() => [0, 1, 2].map(level => JSON.stringify(cribMove(t, 1, level, rng(n)))));
+          const want = answers(structuredClone(s));
           for (let k = 0; k < 2; k++) {
             // shuffle the cards seat 1 can't see among their places
             const t = structuredClone(s);
@@ -1229,7 +1240,7 @@ function testCribbage({ ok, fail, rng, log, HANDS }) {
             t.crib = t.crib.map(c => (mine.has(c) ? c : hidden[at++]));
             t.stock = t.stock.map(() => hidden[at++]);
             t.kept[0] = t.thrown[0] = [];   // gone too: those name the other seat's cards
-            const got = [0, 1, 2].map(level => JSON.stringify(cribMove(t, 1, level, rng(n))));
+            const got = answers(t);
             if (got.join() !== want.join()) { unfair++; fail(`cribbage: seat 1 changed its move when the hidden cards moved (${want} vs ${got})`); break; }
           }
           checked++;

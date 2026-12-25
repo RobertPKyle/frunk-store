@@ -23,14 +23,15 @@ const $ = id => document.getElementById(id);
 // closes.
 export function phonePanel({ app, save, onSaved, onClose = () => {}, notPlayable = () => 'not a game this plays' }) {
   // gen changes when the panel closes, so a code still being fetched is dropped.
+  // waiting holds the pieces still to be taken: number -> times it wasn't there.
   // partial holds games still arriving: id -> { name, parts, got: [], item }.
   // done holds the ids of games already saved: a phone that retried an upload
   // can send a piece twice.
-  const transfer = { session: null, key: null, taken: 0, timer: 0, busy: false, gen: 0, tries: 0, partial: new Map(), done: new Set() };
+  const transfer = { session: null, key: null, stop: null, taken: 0, waiting: new Map(), timer: 0, busy: false, gen: 0, tries: 0, partial: new Map(), done: new Set() };
 
-  async function api(op, params = {}, method = 'GET') {
+  async function api(op, params = {}, method = 'GET', signal) {
     const q = new URLSearchParams({ op, ...params });
-    return fetch(`/api/transfer?${q}`, { method, cache: 'no-store' });
+    return fetch(`/api/transfer?${q}`, { method, cache: 'no-store', signal });
   }
 
   async function openTransfer() {
@@ -51,8 +52,15 @@ export function phonePanel({ app, save, onSaved, onClose = () => {}, notPlayable
       }
       transfer.session = session;
       transfer.key = key;
+      transfer.stop = new AbortController();
       transfer.tries = 0;
       transfer.taken = 0;
+      transfer.waiting.clear();
+      // the last code ran out in the middle of these
+      for (const { name, item } of transfer.partial.values()) {
+        item.textContent = `${name}: only part of it arrived. Send it again.`;
+        item.className = 'bad';
+      }
       transfer.partial.clear();
       transfer.done.clear();
       const link = `${location.origin}/send/${app === 'retro' ? '' : `?app=${app}`}#${transfer.session.sid}.${toBase64Url(raw)}`;
@@ -83,28 +91,38 @@ export function phonePanel({ app, save, onSaved, onClose = () => {}, notPlayable
     if (transfer.busy || !transfer.session || document.hidden) return;
     transfer.busy = true;
     const { sid, token } = transfer.session;
+    // Closing the panel ends its requests, and one that hangs on a weak signal
+    // counts as failed: either would keep the next poll from starting. (Safari
+    // before 17.4 has no AbortSignal.any: there, only closing ends them.)
+    const within = ms => AbortSignal.any?.([transfer.stop.signal, AbortSignal.timeout(ms)]) ?? transfer.stop.signal;
     try {
-      const res = await api('poll', { sid });
+      const res = await api('poll', { sid }, 'GET', within(15000));
       if (sid !== transfer.session?.sid) return;                 // closed while waiting
       if (res.status === 410) { await openTransfer(); return; }   // expired: show a fresh code
       if (!res.ok) return;
       const { n } = await res.json();
-      while (transfer.taken < n && sid === transfer.session?.sid) {
-        const i = transfer.taken + 1;
-        const file = await api('take', { sid, token, i });
-        // A missing file was rejected or already taken; other errors retry
-        if (file.status === 404) { transfer.taken = i; continue; }
-        if (!file.ok) break;
+      while (transfer.taken < n) transfer.waiting.set(++transfer.taken, 0);
+      for (const [i, missed] of transfer.waiting) {
+        if (sid !== transfer.session?.sid) return;
+        // five minutes: a 2 MB piece takes nearly three at 100 kbit/s
+        const file = await api('take', { sid, token, i }, 'GET', within(300000));
+        // The server counts a piece before it has stored it, so one that isn't
+        // there is asked for again on the next polls. One it turned away never comes.
+        if (file.status === 404) {
+          if (missed < 5) transfer.waiting.set(i, missed + 1); else transfer.waiting.delete(i);
+          continue;
+        }
+        if (!file.ok) break;   // other errors retry
         // The server keeps a piece until it's confirmed here, so one that
         // drops on the way is taken again on the next poll
         let data;
         try {
           data = new Uint8Array(await file.arrayBuffer());
         } catch {
-          $('transferStatus').textContent = 'Weak signal. Trying again…';
+          if (sid === transfer.session?.sid) $('transferStatus').textContent = 'Weak signal. Trying again…';
           break;
         }
-        transfer.taken = i;
+        transfer.waiting.delete(i);
         // a lost confirm only leaves the piece on the server until the code expires
         api('confirm', { sid, token, i }, 'POST').catch(() => {});
         await receive(data);
@@ -147,6 +165,8 @@ export function phonePanel({ app, save, onSaved, onClose = () => {}, notPlayable
       transfer.partial.delete(id);
     }
     if (id) transfer.done.add(id);
+    // It stopped halfway the first time and was sent again: that try isn't coming
+    for (const p of transfer.partial.values()) if (p.name === name) { p.again = true; p.item.remove(); }
     const whole = new Uint8Array(game.got.reduce((n, b) => n + b.length, 0));
     game.got.reduce((at, b) => (whole.set(b, at), at + b.length), 0);
     const item = game.item || received('');
@@ -161,7 +181,9 @@ export function phonePanel({ app, save, onSaved, onClose = () => {}, notPlayable
       item.textContent = `${name}: couldn't be saved`;
       item.className = 'bad';
     }
-    $('transferStatus').textContent = 'Got it. Send more, or tap Done.';
+    // Done would lose what's still on its way
+    const coming = transfer.waiting.size || [...transfer.partial.values()].some(p => !p.again);
+    $('transferStatus').textContent = coming ? 'Receiving…' : 'Got it. Send more, or tap Done.';
     onSaved();
   }
 
@@ -176,6 +198,7 @@ export function phonePanel({ app, save, onSaved, onClose = () => {}, notPlayable
     transfer.gen++;
     clearInterval(transfer.timer);
     const s = transfer.session;
+    transfer.stop?.abort();
     transfer.session = transfer.key = null;
     transfer.partial.clear();
     if (s) api('close', { sid: s.sid, token: s.token }, 'POST').catch(() => {});

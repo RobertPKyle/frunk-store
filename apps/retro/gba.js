@@ -7,6 +7,8 @@
 // itself is written to /data/games only while it loads and removed right
 // after, so the library in retro.js stays the only copy.
 
+import { guardSaves } from '../_shared/gamepage.js';
+
 const BUTTONS = ['a', 'b', 'l', 'r', 'start', 'select', 'up', 'down', 'left', 'right'];
 
 let module = null;   // one mGBA runtime per page; it can't be shut down and restarted
@@ -31,6 +33,7 @@ async function runtime(canvas) {
       let audioContext;
       try { audioContext = new AudioContext({ sampleRate: 32768 }); } catch {}
       const m = await mGBA({ canvas, SDL2: audioContext ? { audioContext } : {} });
+      guardSaves(m.FS);
       await m.FSInit();
       m.toggleInput(false);   // keyboard and controllers come from retro.js
       countFrames(m.ctx);

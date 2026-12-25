@@ -117,11 +117,15 @@ async function deleteGame(id) {
 
 // ---------- adding games ----------
 
+// Small games can be added within one millisecond: each gets a time of its own
+let lastId = 0;
+const newId = () => `g:${lastId = Math.max(Date.now(), lastId + 1)}`;
+
 async function addStory(name, bytes) {
   const found = await findStory(name, bytes);
   if (!found) return null;
   const title = cleanName(found.name.replace(/\.(zblorb|blorb|zlb|blb)$/i, ''));
-  await putGame({ id: `g:${Date.now()}`, title, size: found.bytes.length, added: Date.now(), bytes: found.bytes });
+  await putGame({ id: newId(), title, size: found.bytes.length, added: Date.now(), bytes: found.bytes });
   navigator.storage?.persist?.().catch(() => {});   // so the browser doesn't clear the player's games to make room
   return title;
 }
@@ -261,6 +265,7 @@ const story = $('story');
 let log = [];
 let logChars = 0;
 let turnRuns = [];        // what the game printed during this run, before it's drawn
+let newest = null;        // where this turn's text begins: a long turn is drawn in parts
 
 function classes(style) {
   const c = [];
@@ -284,6 +289,7 @@ function runNode([text, style]) {
 
 function drawLog() {
   story.replaceChildren(...log.map(runNode));
+  newest = null;
 }
 
 // Adds a move's runs to the screen; returns the first new node, or null
@@ -320,7 +326,8 @@ function markRooms(runs, room) {
   for (const [text, style] of runs) {
     if (style) { out.push([text, style]); lineStart = text.endsWith('\n'); continue; }
     let plain = '';
-    for (const line of text.split(/(?<=\n)/)) {   // each with its new line
+    // each with its new line (Safari before 16.4 can't split after one: it has no lookbehind)
+    for (const line of text.match(/[^\n]*\n|[^\n]+/g) || ['']) {
       if (lineStart && line === `${room}\n`) {
         if (plain) out.push([plain, 0]);
         out.push([room, ROOM], ['\n', 0]);
@@ -339,7 +346,7 @@ let vm = null;
 let current = null;       // { key, title, free? }
 let progress = null;      // this game's stored record
 let room = '';
-let undo = [];            // [{ state, at }]: snapshots before each move, and how long the log was
+let undo = [];            // [{ state, undos, at }]: snapshots before each move, the game's own undo at that time, and how long the log was
 let history = [];         // commands, for the arrow keys
 let historyAt = 0;
 let saving = Promise.resolve();
@@ -404,9 +411,11 @@ function go() {
   const runs = vm.v <= 3 ? markRooms(turnRuns, room) : turnRuns;
   turnRuns = [];
   const first = addRuns(runs);
+  newest ??= first;
   if (vm.upperChanged) drawUpper();
   if (w.type === 'busy') { busyTimer = setTimeout(go, 0); return; }
-  scrollTo(first);
+  scrollTo(newest);
+  newest = null;
   waitFor(w);
 }
 
@@ -466,7 +475,7 @@ function send(text) {
   if (!vm || waiting?.type !== 'line') return;
   const state = vm.snapshot();
   if (state) {
-    undo.push({ state, at: log.length });
+    undo.push({ state, undos: vm.undos.slice(), at: log.length });
     if (undo.length > MAX_UNDO) undo.shift();
   }
   if (text && history[history.length - 1] !== text) history.push(text);
@@ -493,6 +502,7 @@ function takeBack() {
   log.length = Math.min(log.length, last.at);
   setLog(log);
   vm.restoreState(last.state);
+  vm.undos = last.undos;
   go();
   return true;
 }
@@ -516,8 +526,8 @@ function failed(message) {
 
 async function storyBytes(entry) {
   if (entry.free) {
-    const res = await fetch(`games/${entry.free.file}`);
-    if (!res.ok) throw new Error('the game couldn\'t be downloaded; check the connection');
+    const res = await fetch(`games/${entry.free.file}`).catch(() => null);
+    if (!res?.ok) throw new Error('the game couldn\'t be downloaded; check the connection');
     return new Uint8Array(await res.arrayBuffer());
   }
   const g = await getGame(entry.key).catch(() => null);

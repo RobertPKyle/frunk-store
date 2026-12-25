@@ -99,7 +99,11 @@ setInterval(() => {
   // now and then, so a closed app doesn't lose much time
   if (running() && ++ticks % 20 === 0) saveTime();
 }, 500);
-document.addEventListener('visibilitychange', () => { clock(); if (document.hidden) saveTime(); });
+// On coming back the clock starts from now: a hidden page's timers are slowed
+// or stopped, so the last tick can be a long time ago
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { clock(); saveTime(); } else tickAt = performance.now();
+});
 addEventListener('pagehide', () => { clock(); saveTime(); });
 // The hub's Apps button unloads this page. The hub asks first, so the clock
 // can be saved; it waits up to a second.
@@ -227,7 +231,8 @@ function note(text, buttons = [], ms = 3200) {
   box._buttons = buttons;
   box.hidden = false;
   notePinned = !ms;
-  if (ms) noteTimer = setTimeout(hideNote, ms);
+  // a pinned note it took the place of comes back
+  if (ms) noteTimer = setTimeout(() => { hideNote(); think(); }, ms);
 }
 function hideNote() {
   clearTimeout(noteTimer);
@@ -247,7 +252,7 @@ function think() {
     if (advice === undefined) advice = G.hint(s);
     if (ending === undefined) ending = core.finishes(G, s);
     if (ending?.length) note('Every card left can go up by itself.', [['Finish', finish]], 0);
-    else if (advice === null) note('No useful moves left.', [['Undo', undo, true], ['New deal', () => newDeal(true)]], 0);
+    else if (advice === null) note('No useful move found.', [['Undo', undo, true], ['New deal', () => newDeal(true)]], 0);
     else if (notePinned) hideNote();
   }, 0));
 }
@@ -279,7 +284,7 @@ function play(move) {
       core.apply(G, s, m);
     }
   });
-  if (r === false) { core.undo(s); return false; }
+  if (r === false) { core.undo(s); render(); return false; }
   // a stock turn fans its cards out one after another
   const delays = new Map();
   if (move.stock) {
@@ -474,7 +479,7 @@ function hint() {
   if (advice === undefined) advice = G.hint(s);
   const h = advice;
   if (!h) {
-    note('No useful moves left.', [['Undo', undo, true], ['New deal', () => newDeal(true)]], 0);
+    note('No useful move found.', [['Undo', undo, true], ['New deal', () => newDeal(true)]], 0);
     return;
   }
   if (h.stock) {
@@ -520,13 +525,14 @@ function win(after) {
   s.over = 'won';
   const r = record(keyOf(s));
   r.won++;
+  r.played = Math.max(r.played, r.won);   // cleared since this game's first move
   r.streak++;
   r.top = Math.max(r.top, r.streak);
   const best = !r.best || s.time < r.best;
   if (best) r.best = Math.max(1, Math.round(s.time));   // 0 means no best yet
   saveStats();
   hideNote();
-  setTimeout(() => {
+  win.timer = setTimeout(() => {
     sound.play('deal');
     showWin(best, true);
   }, after + 260);
@@ -588,6 +594,7 @@ function startGame(game, opt, seed) {
   advice = undefined;
   ending = undefined;
   hideNote();
+  clearTimeout(win.timer);   // New tapped before the last game's panel came up
   $('win')?.remove();
   for (const el of els.values()) el.remove();
   els.clear();

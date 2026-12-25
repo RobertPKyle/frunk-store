@@ -31,15 +31,17 @@ let units = store.get(UNITS_KEY) || (/-US$/.test(navigator.language) ? 'us' : 'm
 let forecast = null;  // { key, fetched, data }
 let kp = store.get(KP_KEY); // { fetched, data }
 let loading = null;    // place key of the forecast being fetched
+let stop = null;       // stops that fetch
 let reload = false;    // the place changed during that fetch
 let failed = false;    // the last update didn't get through
 
 // ---------- units and formatting ----------
 
-// °F/°C also picks inches or mm of rain; wind follows the mi/km choice of
-// Pit Stop and What's Around Me
+// °F/°C also picks inches or mm of rain; wind and distance follow the mi/km
+// choice of Pit Stop and What's Around Me
 const temp = c => `${Math.round(units === 'us' ? c * 9 / 5 + 32 : c)}°`;
 const speed = kmh => useMiles() ? `${Math.round(kmh * 0.621371)} mph` : `${Math.round(kmh)} km/h`;
+const distance = km => useMiles() ? `${Math.round(km * 0.621371)} mi` : `${Math.round(km)} km`;
 const amount = mm => units === 'us' ? `${(mm / 25.4).toFixed(2)} in` : `${mm.toFixed(1)} mm`;
 const compass = deg => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
 
@@ -101,12 +103,12 @@ function geomagneticLat(lat, lon) {
   return Math.asin(Math.sin(lat * r) * Math.sin(pl) + Math.cos(lat * r) * Math.cos(pl) * Math.cos(lon * r - plon)) / r;
 }
 
-// Everything for the "Tonight's sky" card. Before noon, "tonight" is the
-// night that just ended or is still going; after noon it is the coming one.
+// Everything for the "Tonight's sky" card. "Tonight" is the night still going
+// until its sunrise (or noon, where the Sun doesn't rise), then the coming one.
 function tonight(d) {
-  const midnight = d.daily.time[todayIndex(d)] * 1000;
-  const now = Date.now();
-  const start = now < midnight + 12 * HOUR ? midnight - 12 * HOUR : midnight + 12 * HOUR;
+  const noon = d.daily.time[todayIndex(d)] * 1000 + 12 * HOUR;
+  const sunrise = first(crossings(sun, noon - 24 * HOUR, noon, -0.833), true) ?? noon;
+  const start = Date.now() < sunrise ? noon - 24 * HOUR : noon;
   const end = start + 24 * HOUR;
 
   const sunAt = h0 => crossings(sun, start, end, h0);
@@ -168,13 +170,15 @@ function render() {
   const old = Date.now() - forecast.fetched > 2 * HOUR;
   $('nowTitle').textContent = old ? `Last known, ${ago(forecast.fetched)}` : 'Now';
   const c = d.current;
+  // Gusts come with the forecast in the US and the Nordic countries only. In the
+  // US they are another service's, and can come out below the wind.
+  const gusts = c.wind_gusts_10m > c.wind_speed_10m && speed(c.wind_gusts_10m) !== speed(c.wind_speed_10m);
   $('nowIcon').innerHTML = weatherIcon(c.weather_code, !!c.is_day);
   $('temp').textContent = temp(c.temperature_2m);
   $('desc').textContent = weatherName(c.weather_code);
   $('facts').innerHTML = [
     `Feels like <b>${temp(c.apparent_temperature)}</b> · Humidity <b>${c.relative_humidity_2m}%</b>`,
-    // Gusts come with the forecast in the US and the Nordic countries only
-    `Wind <b>${speed(c.wind_speed_10m)} ${compass(c.wind_direction_10m)}</b>${Number.isFinite(c.wind_gusts_10m) ? `, gusts <b>${speed(c.wind_gusts_10m)}</b>` : ''}`,
+    `Wind <b>${speed(c.wind_speed_10m)} ${compass(c.wind_direction_10m)}</b>${gusts ? `, gusts <b>${speed(c.wind_gusts_10m)}</b>` : ''}`,
     `Today <b>${temp(d.daily.temperature_2m_max[today])}</b> / <b>${temp(d.daily.temperature_2m_min[today])}</b> · UV <b>${Math.round(d.daily.uv_index_max[today] ?? 0)}</b>`,
     d.daily.precipitation_sum[today] > 0 ? `Rain or snow today <b>${amount(d.daily.precipitation_sum[today])}</b>` : '',
   ].filter(Boolean).map(s => `<span>${s}</span>`).join('');
@@ -182,11 +186,21 @@ function render() {
   renderSky(d);
   renderHours(d);
   renderDays(d, today);
+  fitCards();
   if (!loading) setStatus(savedLine());
 }
 
+// The two cards sit side by side while they fit the screen. On a phone that
+// depends on the words and numbers in them, so there they stack when they don't.
+function fitCards() {
+  const cards = document.querySelector('.cards');
+  cards.classList.remove('stacked');
+  const { right } = cards.lastElementChild.getBoundingClientRect();
+  cards.classList.toggle('stacked', right > document.documentElement.clientWidth + 1);
+}
+
 function savedLine() {
-  const away = forecast.key !== placeKey() ? `, ${Math.round(kmAway(forecast.key))} km away` : '';
+  const away = forecast.key !== placeKey() ? `, ${distance(kmAway(forecast.key))} away` : '';
   if (failed) return `Couldn't update · from ${ago(forecast.fetched)}${away}`;
   return `${navigator.onLine === false ? 'Offline · updated' : 'Updated'} ${ago(forecast.fetched)}${away}`;
 }
@@ -242,7 +256,10 @@ function renderSky(d) {
 
 function renderHours(d) {
   const now = Date.now();
-  const startIdx = Math.max(0, d.hourly.time.findIndex(t => t * 1000 > now - HOUR));
+  const startIdx = d.hourly.time.findIndex(t => t * 1000 > now - HOUR);
+  // The hours reach about 60 ahead, so a saved copy older than that has none left
+  document.querySelector('.strip').hidden = startIdx < 0;
+  if (startIdx < 0) return;
   const cells = [];
   let lastDay = fmt(now, { weekday: 'short' });
   for (let i = startIdx; i < Math.min(d.hourly.time.length, startIdx + 48); i++) {
@@ -296,9 +313,9 @@ function kmAway(key) {
   return Math.hypot(lat - place.lat, (lon - place.lon) * Math.cos(place.lat * r)) * 111;
 }
 
-// The forecast starts at the current hour, so before noon the night that just
-// ended (what "Tonight's sky" rates until midday) is gone from it. The last
-// copy for this place still has those hours: keep up to a day of them.
+// The forecast starts at the current hour, so after midnight the evening's hours
+// (which "Tonight's sky" rates until sunrise) are gone from it. The last copy
+// for this place still has them: keep up to a day of them.
 function keepPastHours(data, old) {
   const first = data.hourly.time[0];
   if (!old?.hourly?.time || !Number.isFinite(first)) return;
@@ -331,7 +348,10 @@ async function loadKp() {
 async function load(force = false) {
   if (!place) return;
   const key = placeKey();
-  if (loading) { reload ||= key !== loading; return; }
+  if (loading) {
+    if (key !== loading) { reload = true; stop.abort(); }
+    return;
+  }
   if (!forecast || forecast.key !== key) {
     const cached = store.get(CACHE_KEY);
     const usable = cached?.key && Date.now() - cached.fetched < TOO_OLD && kmAway(cached.key) < NEAR_KM;
@@ -343,10 +363,13 @@ async function load(force = false) {
   if (!force && forecast?.key === key && Date.now() - forecast.fetched < STALE) { failed = false; return; }
 
   loading = key;
+  stop = new AbortController();
   setStatus('Updating…');
   if (!forecast) showError('Getting the forecast…');
   try {
-    const data = await loadForecast(place, { signal: AbortSignal.timeout(WAIT) });
+    // Safari before 17.4 has no AbortSignal.any: there, only a new place ends it
+    const signal = AbortSignal.any?.([stop.signal, AbortSignal.timeout(WAIT)]) ?? stop.signal;
+    const data = await loadForecast(place, { signal });
     if (placeKey() !== key) return; // place changed while loading
     if (forecast?.key === key) keepPastHours(data, forecast.data);
     forecast = { key, fetched: Date.now(), data };
@@ -355,9 +378,9 @@ async function load(force = false) {
     loading = null;
     render();
   } catch (e) {
+    if (placeKey() !== key) return;
     failed = true;
     loading = null;
-    if (placeKey() !== key) return;
     if (forecast) render();
     else {
       setStatus('');
@@ -388,13 +411,16 @@ $('unitBtn').onclick = () => {
 };
 $('refreshBtn').onclick = () => load(true);
 addEventListener('online', () => load());
+addEventListener('resize', fitCards);
 
-// Refresh when stale, and keep "Now" and "updated" current
-setInterval(() => {
+// Refresh when stale, and keep "Now" and "updated" current, also after a while away
+function tick() {
   if (document.hidden) return;
   if (place && (!forecast || forecast.key !== placeKey() || Date.now() - forecast.fetched >= STALE)) load();
   else render();
-}, 60_000);
+}
+setInterval(tick, 60_000);
+document.addEventListener('visibilitychange', tick);
 
 if (place) { load(); followCar(setPlace); }
 else pickPlace({ required: true }).then(setPlace);

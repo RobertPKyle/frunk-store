@@ -163,7 +163,8 @@ function place(e, lat, lon) {
     wheelchair: t.wheelchair, changing: t.changing_table, cuisine: t.cuisine,
     toilets: kind === 'toilets' ? undefined : t.toilets, seats: t.indoor_seating, drive: t.drive_through,
   };
-  for (const [k, v] of Object.entries(keep)) if (v) p[k] = String(v).slice(0, 200);
+  // 255 is the most OpenStreetMap stores. Hours cut any shorter can still read as hours, but the wrong ones.
+  for (const [k, v] of Object.entries(keep)) if (v) p[k] = String(v).slice(0, 255);
   return p;
 }
 

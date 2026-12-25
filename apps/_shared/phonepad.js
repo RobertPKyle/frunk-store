@@ -7,6 +7,9 @@
 // "gamepaddisconnected" fire as they come and go. Games read them as they
 // read a real controller, so nothing in a game needs to change.
 //
+// It also sorts out the car's two listings of one controller, and tells games
+// where a controller's letters A and B are: window.__frunkPad.swapped(pad).
+//
 // Load it as a plain script before the game's own scripts, as some engines
 // keep navigator.getGamepads from the moment they load. The hub loads it too,
 // for its own controller navigation. A page with frames passes the phones on
@@ -25,6 +28,39 @@
   const real = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [];
   const slots = new Array(SLOTS).fill(null);   // { index, key, state, shown, pad }
   const top = window.parent === window;
+
+  // The car lists a controller twice: the device itself, and a copy in the
+  // standard layout, called "Tesla Virtual Gamepad" whatever it was made from.
+  // The devices and their copies come in the same order.
+  const COPY = /^tesla virtual/i, PHONE = /\(frunk\.store\)/;
+
+  // When Chrome knows the device too (an Xbox controller, say), both have the
+  // standard layout, and a game would take one controller for two players or
+  // count its sticks twice: such a device is left out. One with a layout of its
+  // own stays, as some D-pads only show up there; games tell it by its layout.
+  function controllers() {
+    const pads = [...real()];
+    let copies = pads.filter(p => p && COPY.test(p.id)).length;
+    return copies ? pads.map(p => (p && !COPY.test(p.id) && copies-- > 0 && p.mapping === 'standard' ? null : p)) : pads;
+  }
+
+  // Is the letter A on this pad's button 1 (the right face button), and B on
+  // button 0? The standard layout goes by place, so that depends on the
+  // controller: phones, Xbox and PlayStation (its cross) have A at the bottom,
+  // Nintendo and most of 8BitDo's on the right. The copy doesn't say what it
+  // was made from, but the device's name does. An unknown device with a layout
+  // of its own counts as Nintendo's.
+  // (window.fakePads stands in for real pads in the end-to-end check.)
+  const RIGHT = /8bitdo(?!.*(xbox|ultimate (2?c\b|2 wireless)))|nintendo|057e|pro controller|joy-?con/i;
+  const BOTTOM = /xbox|x-box|microsoft|045e|playstation|dual ?(shock|sense)|sony|054c|wireless controller|logitech|046d|stadia|18d1|steam|28de/i;
+  function swapped(pad) {
+    if (!COPY.test(pad.id)) return false;
+    const pads = [...(window.fakePads || real())].filter(p => p && !PHONE.test(p.id));
+    const nth = pads.filter(p => COPY.test(p.id)).findIndex(p => p.index === pad.index);
+    const device = pads.filter(p => !COPY.test(p.id))[nth];
+    if (!device || RIGHT.test(device.id)) return true;
+    return !BOTTOM.test(device.id) && device.mapping !== 'standard';
+  }
 
   // A Gamepad's own prototype, so `pad instanceof Gamepad` holds; its getters
   // are shadowed by the object's own values
@@ -123,7 +159,7 @@
   });
 
   function getGamepads() {
-    const out = [...real()];
+    const out = controllers();
     for (const s of slots) {
       if (!s?.shown) continue;
       while (out.length <= s.index) out.push(null);
@@ -156,6 +192,6 @@
     }
   });
 
-  window.__frunkPad = { apply, onRumble: null };
+  window.__frunkPad = { apply, onRumble: null, swapped };
   if (!top) { try { window.parent.postMessage({ frunk: 'pad-ready' }, '*'); } catch {} }
 })();

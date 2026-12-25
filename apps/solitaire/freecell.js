@@ -1,7 +1,7 @@
 // FreeCell: every card face up in eight columns, four free cells that hold one
 // card each, and foundations built up by suit. Deals are numbered as in
 // Windows FreeCell, so deal 617 here is deal 617 there.
-import { fresh, top, shift, rankOf, fitsFoundation, altBelow, altRun, safeUp } from './core.js';
+import { fresh, top, shift, scratch, rankOf, fitsFoundation, altBelow, altRun, safeUp } from './core.js';
 
 export const name = 'FreeCell';
 const C = ['c0', 'c1', 'c2', 'c3'];
@@ -103,10 +103,39 @@ export const won = s => F.every(f => s.piles[f].length === 13);
 // Whether the card under cards [i..] of a column already takes them
 const sitsWell = (p, i) => i > 0 && altBelow(p[i], p[i - 1]);
 
-export function hint(s) {
+// The column to dig in when nothing else is left to do: where the next card a
+// foundation wants lies nearest the top, or else the shortest. A column in
+// order from the bottom up has nothing under it to dig for.
+function digColumn(s) {
+  const room = empties(s, C);
+  let best = null, most = 0;
+  for (const pile of T) {
+    const p = s.piles[pile];
+    const j = p.findLastIndex(c => F.some(f => fitsFoundation(s, f, c)));
+    if (j < 0 && altRun(p, 0)) continue;
+    const depth = j < 0 ? p.length : p.length - 1 - j;
+    const score = depth <= room ? 1 / (1 + depth) : 0.01 / p.length;
+    if (score > most) { most = score; best = pile; }
+  }
+  return best;
+}
+
+// ahead: hint() asking itself whether a move would let another card move
+export function hint(s, ahead = false) {
+  const dig = digColumn(s);
   let best = null;
   const offer = (pile, i, to, score) => {
-    if (!best || score > best.score) best = { pile, i, to, score };
+    if (best && score <= best.score) return;
+    // A card from a cell, or cards alone in their column, put on the column to
+    // dig in would be dug up again by the next hint, and so on round and round.
+    // They only go there when that lets another card move.
+    if (to === dig && (pile[0] === 'c' || i === 0)) {
+      if (ahead) return;
+      const t = scratch(s);
+      drop(t, pile, i, to);
+      if (!hint(t, true)) return;
+    }
+    best = { pile, i, to, score };
   };
   const tops = [...C, ...T].filter(id => s.piles[id].length);
   for (const pile of tops) {
@@ -137,24 +166,15 @@ export function hint(s) {
   for (const pile of C) {
     if (!s.piles[pile].length) continue;
     for (const to of T) {
-      if (canDrop(s, pile, 0, to)) offer(pile, 0, to, s.piles[to].length ? 4 : 1);
+      const empty = !s.piles[to].length;
+      if (canDrop(s, pile, 0, to) && !(ahead && empty)) offer(pile, 0, to, empty ? 1 : 4);
     }
   }
-  // Otherwise dig: a top card into a free cell, from the column where the
-  // next card a foundation wants lies nearest the top. Any free cell is a
-  // move to make, so "no moves" only comes once the cells are full.
+  if (best) return { pile: best.pile, i: best.i, to: best.to };
+  // Otherwise dig: a top card into a free cell. Any free cell is a move to
+  // make, so "no moves" only comes once the cells are full.
   const cell = C.find(c => !s.piles[c].length);
-  if (cell && !best) {
-    const room = empties(s, C);
-    for (const pile of T) {
-      const p = s.piles[pile];
-      if (!p.length) continue;
-      let depth = p.length;
-      for (let j = p.length - 1; j >= 0; j--) if (F.some(f => fitsFoundation(s, f, p[j]))) { depth = p.length - 1 - j; break; }
-      offer(pile, p.length - 1, cell, depth <= room ? 1 / (1 + depth) : 0.01 / p.length);
-    }
-  }
-  return best && { pile: best.pile, i: best.i, to: best.to };
+  return cell && dig && !ahead ? { pile: dig, i: s.piles[dig].length - 1, to: cell } : null;
 }
 
 export function safe(s) {

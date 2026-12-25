@@ -134,6 +134,9 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
       g.ballSave = 0; g.autoQueue = 0;
       show('TILT', '', 4, 'big');
       sound('tilt');
+      // a saved ball on its way back is lost too, and with none left on the
+      // table there's no drain to end the ball
+      if (!world.balls.length) endBall();
     } else if (g.tiltMeter > 2.1 && !g.tiltWarned) {
       g.tiltWarned = true;
       show('DANGER', 'CAREFUL', 1.2);
@@ -213,6 +216,7 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
       case 'laneExit':
         if (e.dir > 0 && g.saveArmed) {
           g.saveArmed = false;
+          b.launched = true;
           if (!g.multiball && !g.tilted) g.ballSave = Math.max(g.ballSave, 10);
           if (g.skillLane >= 0) { g.skillOpen = true; g.skillUntil = g.time + 4; }
         }
@@ -240,7 +244,7 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
       sound('jackpot');
       if (g.jackpots >= 3 && !g.superLit) {
         g.superLit = true;
-        after(2, () => show('SUPER JACKPOT', 'IS LIT AT THE CHARGER', 2));
+        after(2, () => { if (g.superLit) show('SUPER JACKPOT', 'IS LIT AT THE CHARGER', 2); });
       }
       return;
     }
@@ -303,7 +307,7 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
       add(v);
       show('D-R-I-V-E', fmt(v), 1.6);
       charge(25);
-      if (g.banks % 3 === 0 && !g.extraLit) { g.extraLit = true; after(1.7, () => show('EXTRA BALL', 'IS LIT', 1.6)); }
+      if (g.banks % 3 === 0 && !g.extraLit) { g.extraLit = true; after(1.7, () => { if (g.extraLit) show('EXTRA BALL', 'IS LIT', 1.6); }); }
       sound('targetBank');
       blink('drops', 1.2);
       after(1.2, () => { world.resetDrops(); sound('target', { gain: 0.5 }); });
@@ -387,6 +391,12 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
       g.timers = g.timers.filter(t => t.at > g.time);
       for (const t of due) t.fn();
     }
+    // a launch too weak to leave the lane rolls back onto the plunger: the next
+    // one gets the ball save and the skill shot
+    const back = !g.saveArmed && world.balls.find(b => b.launched && world.restingOnPlunger(b));
+    if (back) { back.launched = false; g.saveArmed = true; g.skillOpen = false; g.ballSave = 0; }
+    // too late for the skill shot: its lane stops flashing
+    if (g.skillOpen && g.time >= g.skillUntil) { g.skillOpen = false; g.skillLane = -1; }
     if (g.ballSave > 0 && !g.saveArmed) g.ballSave = Math.max(0, g.ballSave - TICK);
     if (g.tiltMeter > 0) g.tiltMeter = Math.max(0, g.tiltMeter - TICK * 0.55);
     if (g.tiltMeter < 1) g.tiltWarned = false;
@@ -394,7 +404,7 @@ export function createGame({ seed = (Math.random() * 2 ** 32) >>> 0, sound = () 
     if (pulling) sound('plunger', world.plunger.pull);
     for (const b of world.balls) {
       if (b.auto && g.time >= b.autoAt && world.restingOnPlunger(b) && !pulling) {
-        b.auto = false;
+        b.autoAt = g.time + 0.45;   // fired again if another ball knocks it back down the lane
         world.launch(0.78 + rng() * 0.08);
       }
     }

@@ -23,35 +23,49 @@ export const PERIODS = [
 
 export const periodAt = ma => PERIODS.find(p => ma <= p.from) || PERIODS[PERIODS.length - 1];
 
-// First match wins, so the more specific rocks come first. `pattern` is the
-// mark geologic maps use for that rock.
+// Each word of a description counts for the first rock here that it matches.
+// `pattern` is the mark geologic maps use for that rock. In a layer's name, how it
+// was laid down (`laid`) says the most: "Clay Loam Till". Coal and salts (`thin`)
+// are thin beds in most layers that mention them. A layer older than `until`
+// (million years) is stone by now, whatever its text says about rivers.
 export const ROCKS = [
-  { match: /alluvi|floodplain|stream|terrace|river|fluvial/, name: 'River sediment', pattern: 'dots', what: 'Sand, silt and gravel dropped by rivers and floods. It\'s still loose, not yet pressed into stone.' },
-  { match: /glacial|till\b|moraine|drift\b|outwash/, name: 'Glacial deposit', pattern: 'pebbles', what: 'Rock and grit bulldozed and left behind by glaciers when the ice melted.' },
-  { match: /loess/, name: 'Loess', pattern: 'dashes', what: 'Fine dust blown in by the wind and piled up over thousands of years.' },
-  { match: /\bdune|eolian|aeolian/, name: 'Dune sand', pattern: 'dots', what: 'Sand piled up by the wind, as in a desert or behind a beach.' },
-  { match: /peat|coal|lignite/, name: 'Coal', pattern: 'dashes', what: 'Plants from ancient swamps, buried and pressed until they turned to carbon.' },
-  { match: /gypsum|evaporite|halite|\bsalt\b|anhydrite/, name: 'Evaporite', pattern: 'dashes', what: 'Minerals left behind when a salty sea or lake dried up.' },
-  { match: /conglomerate|breccia|gravel|cobble/, name: 'Conglomerate', pattern: 'pebbles', what: 'Rounded pebbles and stones cemented together, usually left by fast rivers.' },
-  { match: /limestone|carbonate|chalk|dolomite|dolostone|marl/, name: 'Limestone', pattern: 'bricks', what: 'Mostly the shells and skeletons of sea creatures, so it usually marks an old sea floor.' },
-  { match: /sandstone/, name: 'Sandstone', pattern: 'dots', what: 'Sand from an ancient beach, river or desert, pressed and cemented into stone.' },
+  { match: /^meta|gneiss|schist|slate|phyllite|quartzite|marble|migmatite/, name: 'Metamorphic rock', pattern: 'waves', what: 'Older rock squeezed and heated deep in the Earth until it changed into something new, often where continents collided.' },
+  { match: /alluvi|floodplain|stream|terrace|river|fluvial/, laid: true, until: 34, name: 'River sediment', pattern: 'dots', what: 'Sand, silt and gravel dropped by rivers and floods. It\'s still loose, not yet pressed into stone.' },
+  { match: /glacial|\btill\b|moraine|\bdrift\b|outwash/, laid: true, until: 34, name: 'Glacial deposit', pattern: 'pebbles', what: 'Rock and grit bulldozed and left behind by glaciers when the ice melted.' },
+  { match: /loess/, laid: true, until: 34, name: 'Loess', pattern: 'dashes', what: 'Fine dust blown in by the wind and piled up over thousands of years.' },
+  { match: /\bdune|eolian|aeolian/, laid: true, until: 34, name: 'Dune sand', pattern: 'dots', what: 'Sand piled up by the wind, as in a desert or behind a beach.' },
+  { match: /^peat|\bcoals?\b|lignite/, thin: true, name: 'Coal', pattern: 'dashes', what: 'Plants from ancient swamps, buried and pressed until they turned to carbon.' },
+  { match: /gypsum|evaporite|halite|\bsalt\b|anhydrite/, thin: true, name: 'Evaporite', pattern: 'dashes', what: 'Minerals left behind when a salty sea or lake dried up.' },
+  { match: /conglomerate|breccias?\b/, name: 'Conglomerate', pattern: 'pebbles', what: 'Rounded pebbles and stones cemented together, usually left by fast rivers.' },
+  { match: /\bgravels?\b|cobble/, name: 'Gravel', pattern: 'pebbles', what: 'Rounded pebbles and stones, usually left by fast rivers, that haven\'t yet been cemented together.' },
+  { match: /limestone|carbonate|chalks?\b|dolomite|dolostone|marls?\b|marlstone|(wacke|pack|grain)stone|calcarenite|oolite/, name: 'Limestone', pattern: 'bricks', what: 'Mostly the shells and skeletons of sea creatures, so it usually marks an old sea floor.' },
+  { match: /sandstone|arkose|arenite|wacke/, name: 'Sandstone', pattern: 'dots', what: 'Sand from an ancient beach, river or desert, pressed and cemented into stone.' },
   { match: /\bsand\b/, name: 'Sand', pattern: 'dots', what: 'Loose grains of worn-down rock that haven\'t yet been pressed into stone.' },
   { match: /siltstone|mudstone|shale|claystone|argillite/, name: 'Shale', pattern: 'dashes', what: 'Fine mud that settled in still water, such as a sea or lake, and hardened in thin layers.' },
   { match: /\bsilt\b|\bclay\b|\bmud\b/, name: 'Mud and clay', pattern: 'dashes', what: 'Fine sediment that settled in slow or still water and hasn\'t yet hardened.' },
   { match: /basalt|lava/, name: 'Basalt', pattern: 'vees', what: 'Dark rock from runny lava, the same kind that forms Hawaii and the ocean floor.' },
-  { match: /andesite|rhyolite|dacite|tuff|\bash\b|volcanic/, name: 'Volcanic rock', pattern: 'vees', what: 'Rock made by volcanoes, from lava flows or from ash that settled and hardened.' },
+  { match: /andesite|rhyolite|dacite|tuffs?\b|\bash\b|volcanic/, name: 'Volcanic rock', pattern: 'vees', what: 'Rock made by volcanoes, from lava flows or from ash that settled and hardened.' },
   { match: /granit|granodiorite|diorite|gabbro|plutonic|intrusive|monzonite|tonalite/, name: 'Granite-like rock', pattern: 'plus', what: 'Magma that cooled slowly deep underground, then was exposed as the rock above it wore away.' },
-  { match: /gneiss|schist|slate|phyllite|quartzite|marble|metamorphic|migmatite/, name: 'Metamorphic rock', pattern: 'waves', what: 'Older rock squeezed and heated deep in the Earth until it changed into something new, often where continents collided.' },
   { match: /igneous/, name: 'Igneous rock', pattern: 'plus', what: 'Rock that cooled from molten magma or lava.' },
-  { match: /unconsolidated|surficial|sediment/, name: 'Loose sediment', pattern: 'dots', what: 'Sand, mud and gravel laid down recently enough that it hasn\'t yet turned to stone.' },
+  { match: /unconsolidated|surficial|sediment/, until: 5.5, name: 'Loose sediment', pattern: 'dots', what: 'Sand, mud and gravel laid down recently enough that it hasn\'t yet turned to stone.' },
+  { match: /sedimentary/, name: 'Sedimentary rock', pattern: 'dashes', what: 'Sand, mud or shells that settled in layers and were pressed into stone.' },
 ];
+// The Green River Formation isn't river sediment, nor is the Salt Wash Member salt
+const WATERS = /\b[A-Z][\w'-]* (River|Creek|Wash)\b|\bSalt Lake\b/g;
 
-// Given descriptions, most telling first. Each is tried against every rock, so
-// a layer that's mostly shale isn't called limestone for a passing mention.
-export function rockFrom(texts) {
-  for (const text of texts) {
-    const hit = ROCKS.find(r => r.match.test(String(text || '').toLowerCase()));
-    if (hit) return hit;
+// Given descriptions, most telling first, and the layer's age. The rock a text
+// names most often counts, or the first of them, so a layer that's mostly shale
+// isn't called limestone for a passing mention.
+export function rockFrom(texts, ma) {
+  for (const [at, text] of texts.entries()) {
+    const named = new Map();   // word -> its rock and how often it comes up, first named first
+    for (const word of String(text || '').replace(WATERS, ' ').toLowerCase().match(/[a-z]+/g) || []) {
+      const rock = ROCKS.find(r => r.match.test(word) && !(ma > r.until));
+      if (rock) named.set(word, { rock, count: (named.get(word)?.count || 0) + 1 });
+    }
+    const order = rock => (rock.laid && !at ? 0 : rock.thin ? 2 : 1);
+    const best = [...named.values()].sort((a, b) => order(a.rock) - order(b.rock) || b.count - a.count)[0];
+    if (best) return best.rock;
   }
   return null;
 }
@@ -64,7 +78,7 @@ const PLACES = [
   [/fluvial|channel|floodplain|alluvial|levee/, 'rivers and floodplains'],
   [/paludal|swamp|marsh|bog/, 'a swamp'],
   [/reef/, 'a reef'],
-  [/lagoon|estuar|delta|tidal|peritidal|shoreface|beach|barrier|coastal|foreshore/, 'a coastline'],
+  [/lagoon|estuar|delta|\btidal|peritidal|shoreface|beach|barrier|coastal|foreshore/, 'a coastal area'],
   [/subtidal|shelf|platform|shallow|inner|outer|ramp/, 'a shallow sea'],
   [/offshore|basin|slope|deep|pelagic|submarine/, 'a deep sea'],
   [/volcanic|pyroclastic/, 'volcanoes'],
@@ -74,6 +88,7 @@ const PLACES = [
 export function placesFrom(names) {
   const found = [];
   for (const name of names) {
+    if (/colluvial/i.test(name)) continue;   // a slope on land, not the sea floor's
     const hit = PLACES.find(([re]) => re.test(name.toLowerCase()));
     if (hit && !found.includes(hit[1])) found.push(hit[1]);
   }
@@ -89,12 +104,13 @@ export function climateAt(lat) {
 export const FOSSILS = [
   { key: 'dinosaurs', name: 'Dinosaurs' },
   { key: 'mammals', name: 'Mammals', test: r => /mammalia/i.test(r.cll) },
-  { key: 'reptiles', name: 'Reptiles, birds and amphibians', test: r => /reptilia|amphibia|aves|testudines|saurischia|ornithischia|ichthyosauria|sauropterygia/i.test(r.cll) },
+  // (the records file Dimetrodon and its kin under fish, but give their order)
+  { key: 'reptiles', name: 'Reptiles, birds and amphibians', test: r => /reptilia|amphibia|aves|testudines|saurischia|ornithischia|ichthyosauria|sauropterygia/i.test(r.cll) || r.odl === 'Cotylosauria' },
   { key: 'fish', name: 'Fish and sharks', test: r => /osteichthyes|actinopt|chondrichthyes|sarcopterygii|placodermi|agnatha|acanthodii/i.test(r.cll) },
   { key: 'trilobites', name: 'Trilobites', test: r => /trilobita/i.test(r.cll) },
   { key: 'ammonites', name: 'Ammonites and squid relatives', test: r => /cephalopoda/i.test(r.cll) },
   { key: 'insects', name: 'Insects and spiders', test: r => /insecta|arachnida/i.test(r.cll) },
-  { key: 'plants', name: 'Plants', test: r => /phyta$/i.test(r.phl) || /opsida$/i.test(r.cll) },
+  { key: 'plants', name: 'Plants', test: r => /(phyta|spermae)$/i.test(r.phl) || /opsida$/i.test(r.cll) },
   { key: 'shells', name: 'Shells', test: r => /bivalvia|gastropoda/i.test(r.cll) || /brachiopoda/i.test(r.phl) },
   { key: 'reefs', name: 'Corals, urchins and sea lilies', test: r => /cnidaria|bryozoa|porifera|echinodermata/i.test(r.phl) },
   { key: 'other', name: 'Other life', test: () => true },

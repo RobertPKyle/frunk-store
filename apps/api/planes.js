@@ -38,6 +38,9 @@ function overBudget() {
 
 const round = (v, places = 0) => (typeof v === 'number' ? +v.toFixed(places) : null);
 
+// "reserved" is a code with no meaning yet, which some transponders send on ordinary flights
+const CALM = new Set(['none', 'reserved']);
+
 function row(a) {
   if (typeof a.lat !== 'number' || typeof a.lon !== 'number') return null;
   if (a.alt_baro === 'ground' || (a.seen_pos ?? 0) > MAX_SEEN) return null;
@@ -48,7 +51,7 @@ function row(a) {
     a.hex, (a.flight || '').trim() || null, round(a.lat, 4), round(a.lon, 4), Math.round(alt),
     round(a.gs), round(a.track), round(a.baro_rate ?? a.geom_rate),
     a.t || null, a.r || null, a.category || null, round(a.seen_pos ?? 0, 1),
-    a.emergency && a.emergency !== 'none' ? 1 : 0,
+    a.emergency && !CALM.has(a.emergency) ? 1 : 0,
   ];
 }
 

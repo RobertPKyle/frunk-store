@@ -393,7 +393,9 @@ img.coin-logo { padding: 5px; }
 
 /* Full-viewport app runner. A scroll that reaches an app's end would otherwise
    carry on into the hub behind it. */
-html:has(.runner:not([hidden])) { overflow: hidden; }
+/* A sideways swipe on an open app would go a page back in some browsers, and
+   that closes the app */
+html:has(.runner:not([hidden])) { overflow: hidden; overscroll-behavior-x: none; }
 .runner { position: fixed; inset: 0; background: #000; z-index: 10; }
 .runner iframe { width: 100%; height: 100%; border: 0; display: block; }
 .home {
@@ -549,7 +551,6 @@ body {
 .pad-offer p { margin: 0; }
 /* the header's buttons fit one row on the car's screen only with the label left out */
 @media (max-width: 900px) { .pad-btn span { display: none; } }
-@media (max-width: 640px) { .pad-body { flex-direction: column; align-items: center; } }
 .pad-promo {
   display: flex; align-items: center; gap: 14px; margin: 0 0 16px; padding: 12px 12px 12px 16px;
   border-radius: var(--radius); border: 1px solid rgba(255, 181, 71, .35);
@@ -562,3 +563,14 @@ body {
 .pad-promo-go { flex: none; min-height: 48px; padding: 10px 18px; border: 0; border-radius: 12px; background: var(--accent); color: #1a1205; font-weight: 600; }
 .pad-promo-hide { flex: none; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font-size: 26px; line-height: 1; }
 .pad-promo-hide:active, .pad-promo-go:active { filter: brightness(.9); }
+@media (max-width: 640px) {
+  .pad-body { flex-direction: column; align-items: center; }
+  .pad-head h2 { min-width: 0; font-size: clamp(16px, 4.6vw, 22px); overflow-wrap: anywhere; }   /* one long word in Dutch */
+  /* a phone: the words beside the ×, and the button on a row of its own. In
+     one row they ran off the screen, and took the page with them. */
+  .pad-promo, .pad-offer { flex-wrap: wrap; }
+  .pad-promo p, .pad-offer p { flex: 1 1 0; min-width: 0; }
+  .pad-promo-hide { order: 1; }
+  .pad-promo-go { order: 2; flex: 1 0 100%; }
+  .pad-offer { padding: 8px 12px 12px 16px; }
+}

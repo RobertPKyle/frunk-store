@@ -58,9 +58,10 @@ export const BY_SET = new Map(GAMES.map(g => [g.set, g]));
 export const MAX_ROM_FILE = 8 * 1024 * 1024;
 
 // MAME's name for a sent zip: the file name without ".zip", and without the
-// " (1)" a phone adds to a second download of the same file
+// " (1)" (or " 2" on an iPhone) a phone adds to a second download of the same
+// file. MAME's own names have no spaces or dashes.
 export function setName(fileName) {
-  return fileName.replace(/^.*[\\/]/, '').replace(/\.zip$/i, '').replace(/\s*[-_ ]?\(\d+\)$/, '').trim().toLowerCase();
+  return fileName.replace(/^.*[\\/]/, '').replace(/\.zip$/i, '').replace(/\s*[-_ ]?\(\d+\)$|[- ]\d+$/, '').trim().toLowerCase();
 }
 
 // For the phone page: a zip (by its first bytes), named like a MAME set

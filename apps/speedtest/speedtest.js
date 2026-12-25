@@ -34,6 +34,10 @@ try { performance.setResourceTimingBufferSize(1000); } catch {}
 
 // ---------- measuring ----------
 
+// Ends with the test, or when the wait gets too long. Safari before 17.4 has no
+// AbortSignal.any: there, only the test ends it.
+const within = signal => AbortSignal.any?.([signal, AbortSignal.timeout(WAIT)]) ?? signal;
+
 function serverTime(res) {
   let sum = 0;
   for (const m of (res.headers.get('server-timing') || '').matchAll(/(?:^|,\s*)cfSpeed[a-zA-Z]*;\s*dur=([0-9.]+)/gi)) sum += +m[1];
@@ -43,7 +47,7 @@ function serverTime(res) {
 // Which Cloudflare data center answers, as an airport code (ORD, SJC, …)
 async function server(signal) {
   try {
-    const text = await (await fetch(`https://speed.cloudflare.com/cdn-cgi/trace?r=${nonce()}`, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(WAIT)]) })).text();
+    const text = await (await fetch(`https://speed.cloudflare.com/cdn-cgi/trace?r=${nonce()}`, { cache: 'no-store', signal: within(signal) })).text();
     return (text.match(/^colo=([A-Z]{3})$/m) || [])[1] || '';
   } catch { return ''; }
 }
@@ -51,7 +55,7 @@ async function server(signal) {
 async function ping(signal) {
   const url = `${DOWN}?bytes=0&r=${nonce()}`;
   const t0 = performance.now();
-  const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(WAIT)]) });
+  const res = await fetch(url, { cache: 'no-store', signal: within(signal) });
   const t1 = performance.now();
   await res.arrayBuffer();
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -76,9 +80,11 @@ function pingWhile(signal) {
   return values;
 }
 
-// Samples a byte counter until time or data runs out. Calls onRate with the
-// rate over the last second; resolves with the average after the warm-up.
-function sample(bytes, seconds, maxBytes, onRate, signal) {
+// Samples a byte counter until time or data runs out, or all transfers have
+// ended (a lost connection ends them; the time after that isn't part of the
+// speed). Calls onRate with the rate over the last second; resolves with the
+// average after the warm-up.
+function sample(bytes, seconds, maxBytes, onRate, signal, ended) {
   return new Promise((resolve, reject) => {
     const start = performance.now();
     const points = [[0, 0]];
@@ -90,9 +96,12 @@ function sample(bytes, seconds, maxBytes, onRate, signal) {
       onRate(t > past[0] ? (b - past[1]) * 8 / (t - past[0]) / 1e6 : 0, Math.min(1, t / seconds));
       if (!warm && t >= WARMUP) warm = [t, b];
       if (b === 0 && t > 6) { clearInterval(timer); reject(new Error('no data')); return; }
-      if (t >= seconds || b >= maxBytes || signal.aborted) {
+      const full = t >= seconds || b >= maxBytes || signal.aborted;
+      if (full || ended()) {
         clearInterval(timer);
         const from = warm && t - warm[0] >= 1 ? warm : [0, 0];
+        // Nothing since the warm-up, or lost before it was over: there's no speed to give
+        if (b === from[1] || (!full && from !== warm)) { reject(new Error('no data')); return; }
         resolve({ mbps: (b - from[1]) * 8 / (t - from[0]) / 1e6, bytes: b });
       }
     }, 200);
@@ -100,7 +109,7 @@ function sample(bytes, seconds, maxBytes, onRate, signal) {
 }
 
 async function download(onRate, signal) {
-  let bytes = 0;
+  let bytes = 0, open = DOWN_STREAMS;
   const stop = new AbortController();
   const abort = () => stop.abort();
   signal.addEventListener('abort', abort);
@@ -116,9 +125,9 @@ async function download(onRate, signal) {
       }
     }
   };
-  const streams = Array.from({ length: DOWN_STREAMS }, () => stream().catch(() => {}));
+  const streams = Array.from({ length: DOWN_STREAMS }, () => stream().catch(() => {}).finally(() => { open--; }));
   try {
-    return await sample(() => bytes, DOWN_SECONDS, MAX_DOWN, onRate, signal);
+    return await sample(() => bytes, DOWN_SECONDS, MAX_DOWN, onRate, signal, () => !open);
   } finally {
     stop.abort();
     signal.removeEventListener('abort', abort);
@@ -150,7 +159,7 @@ async function upload(onRate, signal) {
     uploadData = new Uint8Array(MAX_POST);
     for (let i = 0; i < MAX_POST; i += 65536) crypto.getRandomValues(uploadData.subarray(i, i + 65536));
   }
-  let bytes = 0;
+  let bytes = 0, open = UP_STREAMS;
   const stop = new AbortController();
   const abort = () => stop.abort();
   signal.addEventListener('abort', abort);
@@ -163,9 +172,9 @@ async function upload(onRate, signal) {
       if (performance.now() - t0 < 1000) size = Math.min(MAX_POST, size * 2);
     }
   };
-  const workers = Array.from({ length: UP_STREAMS }, () => worker().catch(() => {}));
+  const workers = Array.from({ length: UP_STREAMS }, () => worker().catch(() => {}).finally(() => { open--; }));
   try {
-    return await sample(() => bytes, UP_SECONDS, MAX_UP, onRate, signal);
+    return await sample(() => bytes, UP_SECONDS, MAX_UP, onRate, signal, () => !open);
   } finally {
     stop.abort();
     signal.removeEventListener('abort', abort);

@@ -267,7 +267,6 @@ export function createSim(seedValue) {
       phase: rng() * Math.PI * 2,
       id: Math.floor(rng() * 1e9)
     });
-    note('lurker', 'Something larger is moving through.');
   }
 
   function stepLurkers(dt, dd) {
@@ -276,7 +275,12 @@ export function createSim(seedValue) {
     // which keeps a tank nobody has poked entirely free of them.
     if (state.darters.length >= LURKER.needDarters &&
         state.lurkers.length < LIMITS.maxLurkers) {
-      if (rng() < LURKER.arriveAt * state.darters.length * dd) addLurker();
+      if (rng() < LURKER.arriveAt * state.darters.length * dd) {
+        addLurker();
+        // Written down here rather than in addLurker, which also puts a saved
+        // one back on load: that is not another arrival.
+        note('lurker', 'Something larger is moving through.');
+      }
     }
 
     var alive = [];
@@ -402,7 +406,9 @@ export function createSim(seedValue) {
   }
 
   function note(kind, text) {
-    state.journal.push({ day: Math.round(state.tankTime * 10) / 10, kind: kind, text: text });
+    // Rounded down, as the readout counts days. Rounded to the nearest, an
+    // evening on Day 4 was written down under Day 5.
+    state.journal.push({ day: Math.floor(state.tankTime * 10) / 10, kind: kind, text: text });
     if (state.journal.length > 20) state.journal.shift();
   }
 
@@ -856,7 +862,7 @@ export function createSim(seedValue) {
     state.w = w; state.h = h;
     if (oldW === w && oldH === h) return;
     var sx = w / oldW, sy = h / oldH;
-    var all = state.creatures.concat(state.darters);
+    var all = state.creatures.concat(state.darters, state.lurkers);
     for (var i = 0; i < all.length; i++) {
       all[i].x = clamp(all[i].x * sx, 2, w - 2);
       all[i].y = clamp(all[i].y * sy, 2, h - 2);

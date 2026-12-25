@@ -6,7 +6,7 @@
 // only a mouse and a keyboard, so this page turns touch and controllers into
 // the web_* calls the patch adds.
 
-import { fetchPackage, padMenu, reason, secondTap } from '../_shared/gamepage.js';
+import { fetchPackage, loadSaves, padMenu, reason, secondTap } from '../_shared/gamepage.js';
 import { mbOf } from '../_shared/engine.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { memberGate } from '../_shared/members.js';
@@ -38,6 +38,7 @@ const NO_LOAD = 'Couldn\'t load the game. Check the connection and try again.';
 function failed(text, title) {
   if (title) $('failedTitle').textContent = title;
   running = false;
+  audio?.close().catch(() => {});   // the engine may run on behind this, and its sound with it
   $('loading').hidden = true;
   $('failedText').textContent = text;
   $('failed').hidden = false;
@@ -50,17 +51,17 @@ const tapKey = sym => { key(sym, true); setTimeout(() => key(sym, false), 40); }
 
 // ---------- saving ----------
 
-let syncing = false, again = false;
+// A write takes the files as they were when it began, so a call made during
+// one waits for another after it: that one has what was saved just before leaving
+let syncing = null, syncNext = null;
 function syncfs() {
   if (!game) return Promise.resolve();
-  if (syncing) { again = true; return Promise.resolve(); }
-  syncing = true;
-  return new Promise(resolve => game.FS.syncfs(false, err => {
-    syncing = false;
+  if (syncing) return syncNext ||= syncing.then(() => { syncNext = null; return syncfs(); });
+  syncing = new Promise(resolve => game.FS.syncfs(false, err => {
     if (err) console.warn('saving failed', err);
     resolve();
-    if (again) { again = false; syncfs(); }
-  }));
+  })).catch(() => {}).then(() => { syncing = null; });
+  return syncing;
 }
 function save() {
   if (!running) return Promise.resolve();
@@ -259,11 +260,11 @@ $('touch').addEventListener('pointerdown', e => { if (e.pointerType === 'touch')
 // ---------- controller ----------
 
 // The car lists each controller twice: the device itself, and a "Tesla Virtual
-// Gamepad" copy with the standard layout, whose A and B are the other way
-// round. Buttons come only from the standard pad when there is one; the
+// Gamepad" copy with the standard layout. Buttons come only from standard pads
+// when there are any, all of them together (a phone may be one more); the
 // device's own axes still count for direction, since a small controller's
-// D-pad may arrive only there. (window.fakePads stands in for real pads in the
-// end-to-end check.)
+// D-pad may arrive only there. A and B are the buttons with those letters.
+// (window.fakePads stands in for real pads in the end-to-end check.)
 const DEAD = 0.18, REPEAT = [350, 120], ACROSS = 0.9;   // seconds for the ship to cross the screen on a full stick
 const padKeys = [{ i: 0, sym: KEY.SPACE, on: false }, { i: 1, sym: KEY.ALT, on: false }, { i: 2, sym: KEY.CTRL, on: false }];
 const padDown = new Map();      // button -> held since before it may count again
@@ -279,27 +280,28 @@ function menuBack(now) {
 
 function readPad() {
   const pads = [...(window.fakePads || navigator.getGamepads?.() || [])].filter(Boolean);
-  const standard = pads.filter(p => p.mapping === 'standard');
-  const pad = standard[0] || pads[0];
-  if (!pad) return null;
-  let x = pad.axes[0] || 0, y = pad.axes[1] || 0;
-  const std = pad.mapping === 'standard';
-  const on = i => !!pad.buttons[i]?.pressed;
+  if (!pads.length) return null;
+  const std = pads.some(p => p.mapping === 'standard');
+  const use = std ? pads.filter(p => p.mapping === 'standard') : pads.slice(0, 1);
+  const on = i => use.some(p => p.buttons[i]?.pressed);
+  // where A and B are
+  const face = at => use.some(p => p.buttons[window.__frunkPad?.swapped?.(p) ? 1 - at : at]?.pressed);
+  const most = i => use.reduce((v, p) => (Math.abs(p.axes[i] || 0) > Math.abs(v) ? p.axes[i] : v), 0);
+  let x = most(0), y = most(1);
   if (std) {
     if (on(14)) x = -1;
     if (on(15)) x = 1;
     if (on(12)) y = -1;
     if (on(13)) y = 1;
+    // a controller's D-pad may be only on the device's own axes
+    for (const p of pads) {
+      if (p.mapping === 'standard') continue;
+      if (Math.abs(p.axes[0] || 0) > 0.5) x = p.axes[0];
+      if (Math.abs(p.axes[1] || 0) > 0.5) y = p.axes[1];
+    }
   }
-  // a controller's D-pad may be only on the device's own axes
-  for (const p of pads) {
-    if (p === pad || !standard.length) continue;
-    if (Math.abs(p.axes[0] || 0) > 0.5) x = p.axes[0];
-    if (Math.abs(p.axes[1] || 0) > 0.5) y = p.axes[1];
-  }
-  const swap = /tesla virtual/i.test(pad.id);
-  const a = std ? (swap ? on(1) : on(0)) : on(0);
-  const b = std ? (swap ? on(0) : on(1)) : on(1);
+  const a = std ? face(0) : on(0);
+  const b = std ? face(1) : on(1);
   const c = std ? on(2) : on(3);
   const start = std ? on(9) : on(11);
   const select = std ? on(8) : on(10);
@@ -319,7 +321,11 @@ function edge(name, now) {
 
 function pollPad(dt, now) {
   const p = readPad();
-  if (!p) return;
+  if (!p) {
+    // the controller left: what it held is let go
+    for (const b of padKeys) if (b.on) { b.on = false; key(b.sym, false); }
+    return;
+  }
   const pressed = p.a || p.b || p.c || p.start || p.select || Math.abs(p.x) > 0.5 || Math.abs(p.y) > 0.5;
   if (pressed) input.auto('pad');
   const inGame = context === GAME && alive && !nameWanted;
@@ -464,10 +470,7 @@ async function play() {
     const FS = game.FS;
     FS.mkdir(SAVES);
     FS.mount(game.IDBFS, {}, SAVES);
-    await new Promise(resolve => FS.syncfs(true, err => {
-      if (err) console.warn('loading saves failed', err);
-      resolve();
-    }));
+    await loadSaves(FS, SAVES);
     window.critterGame = () => game;
     game.readyToStart = 1;
     running = true;

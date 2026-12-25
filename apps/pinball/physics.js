@@ -97,9 +97,11 @@ export function createWorld(table, rng = Math.random) {
   };
   world.setPull = held => { plunger.held = held; };
 
-  // Fire the plunger at a power 0..1; true if a ball was sitting on it.
+  // Fire the plunger at a power 0..1; true if a ball was sitting on it. A ball
+  // follows a plunger being drawn back in small hops, up to 5 units off it and
+  // at up to 210 a second: that counts too, or letting go would do nothing.
   world.launch = power => {
-    const b = world.balls.find(world.restingOnPlunger);
+    const b = world.balls.find(b => b.mode === 'play' && b.x > pl.x0 && Math.abs(b.y + R - plunger.ay) < 8 && Math.abs(b.vy) < 300);
     plunger.pull = 0;
     syncPlunger();
     if (!b) return false;

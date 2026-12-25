@@ -15,7 +15,9 @@ Game (engine/)
   a world the page kept opens as a path, and a new one takes its size,
   land and seed from the page; web_save() saves the world for the page and
   web_escape() is its Menu button; a saved world remembers which way the
-  player faced; a controller listed twice (raw and standard) is read once;
+  player faced; a controller listed twice (raw and standard) is read once,
+  one that went away lets go of what it held, more than five don't stop the
+  game, and in menus the button marked A picks and B or Select goes back;
   no player skins are downloaded in single player; the frame rate isn't
   shown unless asked for; and no "unsaved changes" prompt on leaving, as
   the page saves the world itself.

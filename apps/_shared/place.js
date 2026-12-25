@@ -58,7 +58,8 @@ async function geocode(q) {
     const id = `${p.name}|${detail}`;
     if (seen.has(id)) continue;
     seen.add(id);
-    results.push({ name: p.name, detail, lat, lon, tz: zoneFor(lat, lon, p.countrycode, p.state) });
+    // A state is its own state: the search gives it none
+    results.push({ name: p.name, detail, lat, lon, tz: zoneFor(lat, lon, p.countrycode, p.state || p.name) });
     if (results.length === 12) break;
   }
   searched.set(key, results);
@@ -68,7 +69,11 @@ async function geocode(q) {
 export function getPlace() {
   try {
     const p = JSON.parse(localStorage.getItem(KEY));
-    if (p && Number.isFinite(p.lat) && Number.isFinite(p.lon)) return p;
+    if (p && Number.isFinite(p.lat) && Number.isFinite(p.lon)) {
+      // Cities picked before the list had time zones were saved without one
+      p.tz ??= CITIES.find(([name, lat, lon]) => name === p.name && lat === p.lat && lon === p.lon)?.[3];
+      return p;
+    }
   } catch {}
   // Star Map saved its own place before this module existed
   try {
@@ -149,11 +154,16 @@ function el(tag, props = {}, ...children) {
 
 // Shows the picker and resolves with the chosen place (also saved), or with
 // null if the user closes it. With required, there is no close button. A note
-// shows beside the location button, to say why the picker opened.
+// shows beside the location button, to say why the picker opened. Asked for
+// again while it's open (the car's location failing late does that), it stays
+// the one picker, and both askers get the choice.
+let picking = null;
+
 export function pickPlace({ required = false, note = '' } = {}) {
+  if (picking) return picking;
   if (!document.getElementById('fp-style')) document.head.append(el('style', { id: 'fp-style', textContent: CSS }));
 
-  return new Promise(resolve => {
+  picking = new Promise(resolve => {
     const status = el('span', { className: 'fp-status', textContent: note });
     const list = el('div', { className: 'fp-list' });
     const search = el('input', { className: 'fp-search', type: 'search', placeholder: 'Search any town or park', enterKeyHint: 'search' });
@@ -171,6 +181,7 @@ export function pickPlace({ required = false, note = '' } = {}) {
     function finish(place) {
       if (done) return;   // a location that arrives after another choice must not replace it
       done = true;
+      picking = null;
       if (place) savePlace(place);
       root.remove();
       resolve(place);
@@ -191,7 +202,7 @@ export function pickPlace({ required = false, note = '' } = {}) {
     search.oninput = () => {
       clearTimeout(timer);
       const q = search.value.trim();
-      if (q.length < 2) { status.textContent = ''; showPresets(); return; }
+      if (q.length < 2) { seq++; status.textContent = ''; showPresets(); return; }
       timer = setTimeout(async () => {
         const mine = ++seq;
         status.textContent = 'Searching…';
@@ -228,4 +239,5 @@ export function pickPlace({ required = false, note = '' } = {}) {
     showPresets();
     document.body.append(root);
   });
+  return picking;
 }

@@ -18,7 +18,7 @@
 // mounted from IndexedDB (IDBFS) and written back now and then, when the
 // page is hidden and when it's left (the hub's Apps button asks first).
 
-import { fetchBlock, padMenu, reason } from '../_shared/gamepage.js';
+import { fetchBlock, loadSaves, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 
 (() => {
@@ -74,11 +74,14 @@ const idb = (() => {
 })();
 const key = n => `${index.version}/${n}`;
 
-async function download(n) {
+// must: it has to be kept as well (a game being played does without)
+const FULL = new Error('storage full');
+async function download(n, must = false) {
   const buf = await fetchBlock(`${DATA}${index.version}/${n}.bin${gz.has(n) ? '.gz' : ''}`, gz.has(n));
   stats.fetched++;
   // ArrayBuffers, not Blobs: Blobs from IndexedDB have failed to read in the car
-  idb.put(key(n), buf).catch(() => {});
+  const kept = idb.put(key(n), buf).catch(() => { if (must) throw FULL; });
+  if (must) await kept;
   return new Uint8Array(buf);
 }
 
@@ -161,7 +164,9 @@ function mountData(M) {
   }
 }
 
-// The blocks a read on fd needs that aren't in memory, loading; null if none
+// The blocks a read on fd needs, loading, if one isn't in memory; else null.
+// They're all held on to while it loads, or making room for one could push
+// out another the read has yet to reach
 function missing(fd, iov, iovcnt) {
   let stream = null;
   try { stream = FS.getStream(fd); } catch {}
@@ -175,8 +180,8 @@ function missing(fd, iov, iovcnt) {
   const B = index.block;
   const at = f.start + pos, end = f.start + Math.min(f.size, pos + len);
   const want = [];
-  for (let b = Math.floor(at / B); b <= Math.floor((end - 1) / B); b++) if (!mem.has(b)) want.push(b);
-  if (!want.length) return null;
+  for (let b = Math.floor(at / B); b <= Math.floor((end - 1) / B); b++) want.push(b);
+  if (want.every(b => mem.has(b))) return null;
   for (const b of want) pinned.add(b);
   // the game's stack is suspended until these come, so anything else that
   // runs the game's code meanwhile is outside it
@@ -207,12 +212,17 @@ function missing(fd, iov, iovcnt) {
 
 function status(text) { $('status').textContent = text; }
 
+async function fetchIndex() {
+  const res = await fetch(`${DATA}index.json`, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  index = await res.json();
+  gz = new Set(index.gz);
+}
+
 async function showKept() {
   let count = 0;
   try {
-    const res = await fetch(`${DATA}index.json`, { cache: 'no-cache' });
-    index = await res.json();
-    gz = new Set(index.gz);
+    await fetchIndex();
     const keys = await idb.keys();
     count = keys.filter(k => k.startsWith(index.version + '/')).length;
     // blocks of an older build of the data
@@ -227,23 +237,25 @@ async function showKept() {
 
 let filling = false;
 $('all').onclick = async () => {
-  if (filling || !index) return;
+  if (filling) return;
   filling = true;
   $('all').disabled = true;
   try {
+    if (!index) await fetchIndex();   // it didn't come when the page opened
     const have = new Set(await idb.keys());
     const todo = [];
     for (let n = 0; n < index.blocks; n++) if (!have.has(key(n))) todo.push(n);
     let done = 0;
     await each(todo.length, async i => {
       const n = todo[i];
-      if (!mem.has(n)) await download(n);
+      if (!mem.has(n)) await download(n, true);
       done++;
-      if (done % 4 === 0 || done === todo.length) status(`Downloading: ${MB((index.blocks - todo.length + done) * index.block)} of ${MB(index.bytes)}`);
+      if (done % 4 === 0 || done === todo.length) status(`Downloading: ${MB(Math.min((index.blocks - todo.length + done) * index.block, index.bytes))} of ${MB(index.bytes)}`);
     }, 4);
     status('Everything is downloaded. The game plays without a connection now.');
   } catch (err) {
-    status(`The download stopped (${reason(err, 'the connection dropped')}). Try again to carry on where it stopped.`);
+    status(err === FULL ? 'This screen\'s storage is full. The rest of the game downloads as you play.'
+      : `The download stopped (${reason(err, 'the connection dropped')}). Try again to carry on where it stopped.`);
   }
   filling = false;
   showKept();
@@ -285,6 +297,7 @@ function failed(message, title) {
   $('failedText').textContent = message || 'Something went wrong.';
   $('failed').hidden = false;
   $('loading').hidden = true;
+  for (const c of contexts) c.close().catch(() => {});   // the engine may run on behind this, and its sound with it
 }
 $('failedOk').onclick = () => location.reload();
 padMenu();
@@ -300,14 +313,15 @@ if (window.AudioContext) {
 
 // The car shows each controller twice: the device itself and a "Tesla
 // Virtual Gamepad" copy with the standard mapping. SDL would open both and
-// one press would count twice, so the game only sees the virtual pads when
-// there are any, else only standard pads when there are any.
+// one press would count twice, so the game only sees the virtual pads (and
+// phones, see phonepad.js) when there are any, else only standard pads when
+// there are any.
 {
   const all = navigator.getGamepads?.bind(navigator);
   if (all) {
     const keepPad = pads => {
       const list = [...pads].filter(Boolean);
-      if (list.some(p => /tesla virtual/i.test(p.id))) return p => /tesla virtual/i.test(p.id);
+      if (list.some(p => /tesla virtual/i.test(p.id))) return p => /tesla virtual|phone gamepad/i.test(p.id);
       if (list.some(p => p.mapping === 'standard')) return p => p.mapping === 'standard';
       return () => true;
     };
@@ -361,23 +375,21 @@ function fit() {
 }
 addEventListener('resize', () => setTimeout(fit, 0));
 
-// The game's files on disk (saves, options) go back to IndexedDB
-let syncing = false, syncAgain = false, lastSync = 0;
+// The game's files on disk (saves, options) go back to IndexedDB. A write
+// takes the files as they were when it began, so a call made during one waits
+// for another after it: that one has what the game saved just before leaving
+let syncing = null, syncNext = null, lastSync = 0;
 function syncfs() {
-  return new Promise(resolve => {
-    if (!running) return resolve();
-    if (syncing) { syncAgain = true; return resolve(); }
-    syncing = true;
-    lastSync = performance.now();
-    try {
-      FS.syncfs(false, err => {
-        if (err) console.warn('saving failed', err);
-        syncing = false;
-        if (syncAgain) { syncAgain = false; syncfs(); }
-        resolve();
-      });
-    } catch { syncing = false; resolve(); }
-  });
+  if (!running) return Promise.resolve();
+  if (syncing) return syncNext ||= syncing.then(() => { syncNext = null; return syncfs(); });
+  lastSync = performance.now();
+  syncing = new Promise(resolve => {
+    FS.syncfs(false, err => {
+      if (err) console.warn('saving failed', err);
+      resolve();
+    });
+  }).catch(() => {}).then(() => { syncing = null; });
+  return syncing;
 }
 
 // What the game's own code asks of its page (tools/supertux/supertux-web.patch
@@ -396,6 +408,27 @@ Object.assign(window, {
   supertux_xhr_string_download: (ptr, id) => setTimeout(() => call('onDownloadError', ['number', 'number'], [ptr, id]), 0),
 });
 
+// From 6 to 31 December the title screen has a Santa hat, a night sky and music
+// of its own (Config::is_christmas in the game's gameconfig.cpp). These aren't
+// in the first part of the data, so without them here it would stop for each.
+const CHRISTMAS = new Set(['images/background/misc/skybox_night.png', 'images/engine/menu/logo_santahat.png',
+  'music/misc/christmas_theme.music', 'music/misc/christmas_theme.ogg']);
+
+// The blocks with every file the game reads until its title screen is up
+function bootBlocks() {
+  const blocks = new Set(Array(Math.ceil(index.boot / index.block)).keys());
+  const now = new Date();
+  if (now.getMonth() === 11 && now.getDate() >= 6) {
+    let at = 0;
+    for (const [path, size] of index.files) {
+      // the two ends: music is read at both before it plays, and the rest as it does
+      if (CHRISTMAS.has(path)) for (const end of [at, at + size - 1]) blocks.add(Math.floor(end / index.block));
+      at += size;
+    }
+  }
+  return [...blocks];
+}
+
 async function play() {
   if (started) return;
   started = true;
@@ -404,20 +437,15 @@ async function play() {
   try { navigator.storage?.persist?.(); } catch {}
   loading('Getting ready…', null);
   try {
-    if (!index) {
-      const res = await fetch(`${DATA}index.json`, { cache: 'no-cache' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      index = await res.json();
-    }
-    gz = new Set(index.gz);
+    if (!index) await fetchIndex();
     // the files the game reads while starting, all at once
-    const boot = Math.ceil(index.boot / index.block);
+    const boot = bootBlocks();
     let done = 0;
     loading('Loading the game…', 0);
-    await each(boot, async n => {
-      await load(n);
+    await each(boot.length, async i => {
+      await load(boot[i]);
       done++;
-      loading(`Loading the game… ${done} of ${boot} MB`, done / boot);
+      loading(`Loading the game… ${done} of ${boot.length} MB`, done / boot.length);
     });
   } catch (err) {
     return failed(`Couldn't download the game. ${reason(err, 'Check the connection and try again.')}`, 'Couldn\'t start the game');
@@ -486,10 +514,7 @@ function start() {
       M.FS.mkdirTree(USERDIR);
       M.FS.mount(M.IDBFS, {}, USERDIR);
       M.addRunDependency('saves');
-      M.FS.syncfs(true, err => {
-        if (err) console.warn('loading saves failed', err);
-        M.removeRunDependency('saves');
-      });
+      loadSaves(M.FS, USERDIR).then(() => M.removeRunDependency('saves'));
     }],
     // main() runs next, on the game's own stack
     onRuntimeInitialized: () => { running = true; inGame = true; },

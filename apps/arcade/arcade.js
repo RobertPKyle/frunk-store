@@ -134,6 +134,7 @@ $('fromPhone').onclick = () => phone.show();
 let engine = null;        // MAME (Emscripten's Module)
 let current = null;       // the game's set name
 let running = false;
+let loaded = false;       // its saves have been read
 const log = [];
 window.arcadeLog = log;
 const remember = line => { log.push(String(line)); if (log.length > 60) log.shift(); };
@@ -175,6 +176,7 @@ async function play(set) {
   startSound();
   const [w, h] = area();
   const canvas = $('canvas');
+  let t0 = performance.now();   // when the engine last made progress
   window.JSMESS = window.JSMESS || {};
   window.Module = engine = {
     canvas,
@@ -184,8 +186,8 @@ async function play(set) {
     locateFile: file => `engine/${file}`,
     // the engine is 39 MB: its download is shown, not just "Starting…"
     instantiateWasm: wasmProgress('engine/arcade.wasm', {
-      progress: (got, total) => { $('loadText').textContent = `Loading the arcade… ${mbOf(got, total)}`; },
-      arrived: () => { $('loadText').textContent = 'Starting…'; },
+      progress: (got, total) => { t0 = performance.now(); $('loadText').textContent = `Loading the arcade… ${mbOf(got, total)}`; },
+      arrived: () => { t0 = performance.now(); $('loadText').textContent = 'Starting…'; },
       failed: e => failed(`The arcade couldn't be loaded (${e.message}). Check the connection and try again.`),
     }),
     print: remember,
@@ -199,6 +201,7 @@ async function play(set) {
       M.addRunDependency('saves');
       FS.syncfs(true, err => {
         if (err) console.warn('loading saves failed', err);
+        loaded = !err;
         for (const d of ['/mame/cfg', '/mame/nvram']) try { FS.mkdir(d); } catch {}
         M.removeRunDependency('saves');
       });
@@ -212,8 +215,8 @@ async function play(set) {
   s.src = 'engine/arcade.js';
   s.onerror = () => failed('The arcade couldn\'t be loaded. Check the connection and try again.');
   document.body.append(s);
-  // MAME says when the game is running
-  const t0 = performance.now();
+  // MAME says when the game is running. It has a minute for that, not
+  // counting the download.
   const wait = setInterval(() => {
     if (window.JSMESS.running) {
       clearInterval(wait);
@@ -276,14 +279,15 @@ const sticky = new Map();         // control -> frames left
 const press = b => sticky.set(b, 4);
 
 // The car shows each controller twice: the device itself and a "Tesla
-// Virtual Gamepad" copy with the standard mapping. Read the virtual pads
-// when there are any, else standard pads, else the rest (raw layout).
+// Virtual Gamepad" copy with the standard mapping. Read the standard pads
+// when there are any, else the first of the rest (raw layout). Any standard
+// pad plays: a phone used as a controller works next to one that is only
+// plugged in.
 function readPads(out) {
   const pads = [...(navigator.getGamepads?.() || [])].filter(Boolean);
-  const virtual = pads.filter(p => /tesla virtual/i.test(p.id));
   const standard = pads.filter(p => p.mapping === 'standard');
-  const use = virtual.length ? virtual : standard.length ? standard : pads;
-  for (const p of use.slice(0, 1)) {
+  const use = standard.length ? standard : pads.slice(0, 1);
+  for (const p of use) {
     const on = i => p.buttons[i]?.pressed;
     const [x = 0, y = 0] = p.axes;
     if (y < -0.5) out.add('up');
@@ -431,10 +435,12 @@ setInterval(() => {
 // ---------- leaving ----------
 
 // MAME writes the game's NVRAM and its settings (web_save), then they go to
-// IndexedDB
+// IndexedDB. That also deletes there what isn't in /mame, so not before the
+// saves have been read.
 function save() {
   try { if (running) engine._web_save(); } catch {}
   return new Promise(resolve => {
+    if (!loaded) return resolve();
     try { engine.FS.syncfs(false, err => { if (err) console.warn('saving failed', err); resolve(); }); } catch { resolve(); }
   });
 }

@@ -19,7 +19,7 @@
 // Continue loads it. The engine can't be restarted within a page, so
 // leaving a game reloads it.
 
-import { fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
+import { UNSAVED, fetchBlock, fetchChunks, padMenu, reason } from '../_shared/gamepage.js';
 import { inputSwap } from '../_shared/inputswap.js';
 import { phonePanel } from '../_shared/phone.js';
 import { MAX_DUKE_FILE, dukePath, isZip, unzipAll } from '../_shared/roms.js';
@@ -79,8 +79,12 @@ async function store(name, mode, fn) {
 const getFile = id => store('files', 'readonly', s => s.get(id));
 const putFile = file => store('files', 'readwrite', s => s.put(file));
 const deleteFile = id => store('files', 'readwrite', s => s.delete(id));
-const getSaves = key => store('saves', 'readonly', s => s.get(key)).catch(() => null);
-const putSaves = record => store('saves', 'readwrite', s => s.put(record));
+const readSaves = key => store('saves', 'readonly', s => s.get(key));
+// Tried once more if it fails. Taken for none, the saves would be written over,
+// so while they can't be read, nothing is written either.
+const unread = new Set();
+const getSaves = key => readSaves(key).catch(() => readSaves(key)).then(got => { unread.delete(key); return got; }, () => { unread.add(key); return null; });
+const putSaves = record => unread.has(record.key) ? Promise.reject(new Error('the stored saves can\'t be read')) : store('saves', 'readwrite', s => s.put(record));
 
 // The sizes of the stored files, by id, without reading them
 async function fileSizes() {
@@ -112,6 +116,7 @@ let lastSkip = '';
 async function saveDukeFile(name, bytes) {
   const path = dukePath(name, bytes);
   if (path === 'shareware') { lastSkip = 'the shareware episode, which is already here'; return null; }
+  if (path === 'cut') { lastSkip = 'only part of the file: copy it again'; return null; }
   if (!path) return null;
   await putFile({ id: `duke/${path}`, base: 'duke', path, size: bytes.length, added: Date.now(), data: bytes });
   return `${name.replace(/^.*\//, '')}: ${path === 'DUKE.RTS' ? 'Remote Ridicule sounds' : 'Duke Nukem 3D'}`;
@@ -133,6 +138,7 @@ async function addFile(name, bytes) {
 async function addFiles(files) {
   const msg = $('addMsg');
   msg.textContent = 'Adding…';
+  let unsaved = false;
   const added = [];
   const skipped = [];
   for (const file of files) {
@@ -140,9 +146,9 @@ async function addFiles(files) {
     try {
       const what = file.size <= MAX_DUKE_FILE * 4 && await addFile(file.name, new Uint8Array(await file.arrayBuffer()));
       if (what) added.push(what); else skipped.push(lastSkip ? `${file.name} (${lastSkip})` : file.name);
-    } catch { skipped.push(file.name); }
+    } catch { unsaved = true; skipped.push(`${file.name} (${UNSAVED})`); }
   }
-  msg.textContent = (added.length ? `Added ${added.join('; ')}.` : 'No Duke Nukem 3D files found there.') +
+  msg.textContent = (added.length ? `Added ${added.join('; ')}.` : unsaved ? 'Nothing was added.' : 'No Duke Nukem 3D files found there.') +
     (skipped.length ? ` Skipped: ${skipped.join(', ')}.` : '');
   renderMine();
   renderContinue();
@@ -299,6 +305,7 @@ function exists(path) {
 // Copies the game folder's saves and settings to IndexedDB when any of
 // them changed
 let persisting = Promise.resolve();
+let told = false;         // that a copy failed
 function persist() {
   persisting = persisting.then(async () => {
     if (!duke) return;
@@ -307,8 +314,15 @@ function persist() {
     const stamps = new Map(names.map(n => [n, +duke.FS.stat(`/duke/${n}`).mtime]));
     if (stamps.size === saved.size && [...stamps].every(([n, t]) => saved.get(n) === t)) return;
     const files = names.map(name => ({ name, data: duke.FS.readFile(`/duke/${name}`) }));
-    await putSaves({ key: current.key, files, updated: Date.now() }).catch(() => {});
-    saved = stamps;
+    try {
+      await putSaves({ key: current.key, files, updated: Date.now() });
+      saved = stamps;
+    } catch {
+      // the game says that it saved all the same, so this is told once
+      if (told || document.hidden) return;
+      told = true;
+      hint('Couldn\'t save the game: this screen\'s storage may be full', 8000);
+    }
   });
   return persisting;
 }
@@ -375,7 +389,9 @@ const AUTOEXEC = 'cl_autorun 1\nin_mousemode 1\n';
 
 async function boot(game, resume) {
   loading(game.title, 'Starting…', 0.95);
-  const { default: createDuke } = await import('./engine/eduke32.js');
+  // The engine's code is fetched ahead: on its own, the engine would wait for
+  // good if this download stalled. It then finds the file in the cache.
+  const [{ default: createDuke }] = await Promise.all([import('./engine/eduke32.js'), fetchBlock('engine/eduke32.wasm')]);
   const log = [];
   const keep = line => { log.push(line); if (log.length > 60) log.shift(); };
   const module = await createDuke({
@@ -436,7 +452,7 @@ async function play(game, btn, resume) {
   // 48 kHz: the browser converts it for the speakers off the main thread,
   // where SDL would otherwise do it between the game's frames.
   try { audio = new AudioContext({ sampleRate: 48000 }); audio.onstatechange = showSound; } catch { audio = null; }
-  if (audio && !settings.get('sound', true)) audio.suspend();
+  if (audio) holdSound(audio);
   try {
     loading(game.title, 'Loading…', 0);
     if (game.free) await downloadFree(game);
@@ -463,6 +479,14 @@ async function play(game, btn, resume) {
 }
 
 // ---------- sound ----------
+
+// As a game starts, SDL resumes a sound context that it finds suspended. This
+// one stays suspended while the sound is off or the page is out of sight.
+function holdSound(context) {
+  const resume = context.resume;
+  context.resume = () => (settings.get('sound', true) && !document.hidden ? resume.call(context) : Promise.resolve());
+  if (!settings.get('sound', true)) context.suspend();
+}
 
 // The browser may hold the sound back until a tap (a game started from a
 // controller, say); any tap then starts it, and the button says so
@@ -509,7 +533,9 @@ function readPads(s) {
   const standard = pads.filter(p => p.mapping === 'standard');
   const raw = pads.filter(p => p.mapping !== 'standard');
   for (const p of standard.length ? standard : raw) readPad(p, s);
-  if (standard.length) for (const p of raw) padDirs(p, s);
+  // On a controller with sticks those axes are the left stick over again:
+  // counted twice, it would turn while it steps sideways
+  if (standard.length && !s.leftStick) for (const p of raw) padDirs(p, s);
 }
 
 function padDirs(p, s) {
@@ -521,17 +547,21 @@ function padDirs(p, s) {
 }
 
 // Buttons by position: a is the right face button (A on Nintendo layouts),
-// b the bottom one, x the left, y the top
+// b the bottom one, x the left, y the top. In menus the names count instead:
+// pick is the button marked A and back the one marked B. The car's virtual
+// pad has those two the other way round; phones and other pads have A at the
+// bottom.
 function readPad(p, s) {
   const on = i => p.buttons[i] && p.buttons[i].pressed;
   const ax = p.axes;
   if (p.mapping !== 'standard') {
     padDirs(p, s);
-    for (const [i, b] of [[0, 'a'], [1, 'b'], [3, 'x'], [4, 'y'], [6, 'l'], [7, 'r'], [10, 'select'], [11, 'start']]) if (on(i)) s.held.add(b);
+    for (const [i, b] of [[0, 'a'], [0, 'pick'], [1, 'b'], [1, 'back'], [3, 'x'], [4, 'y'], [6, 'l'], [7, 'r'], [10, 'select'], [11, 'start']]) if (on(i)) s.held.add(b);
     return;
   }
   if (Math.abs(ax[2] || 0) > 0.5 || Math.abs(ax[3] || 0) > 0.5) twinStick.add(p.index);
   const lx = dead(ax[0] || 0), ly = dead(ax[1] || 0);
+  if (lx || ly) s.leftStick = true;
   s.forward -= ly;
   if (twinStick.has(p.index)) {
     s.side += lx;
@@ -549,6 +579,9 @@ function readPad(p, s) {
   if (on(14)) s.dirs.add('left');
   if (on(15)) s.dirs.add('right');
   for (const [i, b] of [[1, 'a'], [0, 'b'], [2, 'x'], [3, 'y'], [4, 'l'], [5, 'r'], [6, 'lt'], [7, 'rt'], [8, 'select'], [9, 'start']]) if (on(i)) s.held.add(b);
+  const swapped = window.__frunkPad?.swapped?.(p);   // the letters, for the menus
+  if (on(swapped ? 1 : 0)) s.held.add('pick');
+  if (on(swapped ? 0 : 1)) s.held.add('back');
 }
 
 // While a controller is in use, the on-screen controls are hidden;
@@ -616,6 +649,9 @@ function loop(t) {
   const state = duke._web_state();
   const now = state & 1 ? 'menu' : state & 2 ? 'game' : 'title';
   if (now !== mode) {
+    // The menu can quit the game, which can't be saved once it's quitting:
+    // Continue gets it as it is now
+    if (now === 'menu' && mode === 'game') try { duke._web_autosave(); } catch {}
     mode = now;
     const p = $('player');
     p.classList.toggle('menu', mode === 'menu');
@@ -657,11 +693,11 @@ function loop(t) {
     const keys = new Set();
     for (const d of [...s.dirs, ...s.stick]) keys.add(d);
     if (mode === 'menu') {
-      if (s.held.has('a') || s.held.has('enter')) keys.add('enter');
-      if (s.held.has('b') || s.held.has('start') || s.held.has('escape')) keys.add('escape');
+      if (s.held.has('pick') || s.held.has('enter')) keys.add('enter');
+      if (s.held.has('back') || s.held.has('start') || s.held.has('escape')) keys.add('escape');
       for (const k of ['up', 'down', 'left', 'right']) if (s.held.has(k)) keys.add(k);
     } else if (s.held.has('a') || s.held.has('b') || s.held.has('start') || s.held.has('tap')) {
-      keys.add('enter');
+      keys.add('space');   // the one key that also ends the wait while a level loads
     }
     menuKeys(keys, t);
     duke._web_pad(0, 0, 0, 0, 0, 0);

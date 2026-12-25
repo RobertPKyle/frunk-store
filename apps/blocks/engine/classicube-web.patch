@@ -78,6 +78,20 @@ index a147cc8..81ec8c4 100644
  	
  	Gui.RawInventoryScale = Options_GetFloat(OPT_INVENTORY_SCALE, 0.25f, 5.0f, 1.0f);
  #if defined CC_BUILD_SYMBIAN_3 || defined CC_BUILD_SYMBIAN_S60V5
+diff --git a/src/InputHandler.c b/src/InputHandler.c
+index 780e8d3..6f9b78e 100644
+--- a/src/InputHandler.c
++++ b/src/InputHandler.c
+@@ -879,7 +879,8 @@ static void OnInputDown(void* obj, int key, cc_bool was, struct InputDevice* dev
+ 		/* But switching to pause screen disables mouse lock, causing a KeyUp */
+ 		/* event to be sent, triggering the active->closable case which immediately */
+ 		/* closes the pause screen. Hence why the next KeyUp must be supressed. */
+-		suppressEscape = true;
++		/* (only escape's: after a controller's Start, the next escape is to be obeyed) */
++		suppressEscape = key == CCKEY_ESCAPE;
+ #endif
+ 		Gui_ShowPauseMenu(); return;
+ 	}
 diff --git a/src/Menus.c b/src/Menus.c
 index 9dd17d1..04c544b 100644
 --- a/src/Menus.c
@@ -183,7 +197,7 @@ index 21c7255..12ee7f4 100644
  	if (argsCount == 1 && DirectUrl_Claims(&args[0], &host, &r.user, &r.mppass)) {
  		DirectUrl_ExtractAddress(&host, &r.ip, &r.port);
 diff --git a/src/webclient/Window_Web.c b/src/webclient/Window_Web.c
-index b8a7953..02640fb 100644
+index b8a7953..f3f525c 100644
 --- a/src/webclient/Window_Web.c
 +++ b/src/webclient/Window_Web.c
 @@ -9,6 +9,7 @@
@@ -291,26 +305,120 @@ index b8a7953..02640fb 100644
  
  	/* iOS shifts the whole webpage up when opening chat, which causes problems */
  	/*  as the chat/send butons are positioned at the top of the canvas - they */
-@@ -627,11 +631,19 @@ void Gamepads_Process(float delta) {
+@@ -575,13 +579,39 @@ void Gamepads_Init(void) {
+ 	/* Devices can't be detected until first time a button is pressed */
+ }
+ 
++/* Whether the letters A and B are the other way round on a controller, which the page's phonepad.js knows */
++EM_JS(int, web_pad_swapped, (int i), {
++	var pads = window['__frunkPad'], pad = navigator.getGamepads()[i];
++	return pad && pads && pads['swapped'] && pads['swapped'](pad) ? 1 : 0;
++});
++
+ /* https://www.w3.org/TR/gamepad/#dfn-standard-gamepad */
+ #define GetGamepadButton(i) i < numButtons ? ev->digitalButton[i] : 0
+-static void ProcessGamepadButtons(int port, EmscriptenGamepadEvent* ev) {
++static void ProcessGamepadButtons(int port, EmscriptenGamepadEvent* ev, cc_bool menu, cc_bool switched) {
++	/* Held since a menu opened or closed: these do nothing until they're let go */
++	static int stale[INPUT_MAX_GAMEPADS];
++	static cc_bool leaving[INPUT_MAX_GAMEPADS];
+ 	int numButtons = ev->numButtons;
++	int a = GetGamepadButton(0), b = GetGamepadButton(1), select = GetGamepadButton(8);
++	int held = (a ? 1 : 0) | (b ? 2 : 0) | (select ? 4 : 0);
++	cc_bool leave = false;
++
++	stale[port] = switched ? held : stale[port] & held;
++	a = held & ~stale[port] & 1;
++	b = held & ~stale[port] & 2;
++
++	/* In menus the button marked A picks, and B or Select goes back. */
++	/* A is button 0, but 1 on some controllers */
++	if (menu) {
++		if (web_pad_swapped(ev->index)) { a = b; b = held & ~stale[port] & 1; }
++		leave = b || (held & ~stale[port] & 4);
++		b = select = 0;
++	}
++	if (leave && !leaving[port]) web_escape();
++	leaving[port] = leave;
+ 
+-	Gamepad_SetButton(port, CCPAD_1, GetGamepadButton(0));
+-	Gamepad_SetButton(port, CCPAD_2, GetGamepadButton(1));
++	Gamepad_SetButton(port, CCPAD_1, a);
++	Gamepad_SetButton(port, CCPAD_2, b);
+ 	Gamepad_SetButton(port, CCPAD_3, GetGamepadButton(2));
+ 	Gamepad_SetButton(port, CCPAD_4, GetGamepadButton(3));
+ 
+@@ -590,7 +620,7 @@ static void ProcessGamepadButtons(int port, EmscriptenGamepadEvent* ev) {
+ 	Gamepad_SetButton(port, CCPAD_L,  GetGamepadButton(6));
+ 	Gamepad_SetButton(port, CCPAD_R,  GetGamepadButton(7));
+ 
+-	Gamepad_SetButton(port, CCPAD_SELECT, GetGamepadButton( 8));
++	Gamepad_SetButton(port, CCPAD_SELECT, select);
+ 	Gamepad_SetButton(port, CCPAD_START,  GetGamepadButton( 9));
+ 	Gamepad_SetButton(port, CCPAD_LSTICK, GetGamepadButton(10));
+ 	Gamepad_SetButton(port, CCPAD_RSTICK, GetGamepadButton(11));
+@@ -610,8 +640,8 @@ static void ProcessGamepadAxis(int port, int axis, float x, float y, float delta
+ 	Gamepad_SetAxis(port, axis, x * AXIS_SCALE, y * AXIS_SCALE, delta);
+ }
+ 
+-static void ProcessGamepadInput(int port, EmscriptenGamepadEvent* ev, float delta) {
+-	ProcessGamepadButtons(port, ev);
++static void ProcessGamepadInput(int port, EmscriptenGamepadEvent* ev, float delta, cc_bool menu, cc_bool switched) {
++	ProcessGamepadButtons(port, ev, menu, switched);
+ 
+ 	if (ev->numAxes >= 4) {
+ 		ProcessGamepadAxis(port, PAD_AXIS_LEFT,  ev->axis[0], ev->axis[1], delta);
+@@ -621,21 +651,47 @@ static void ProcessGamepadInput(int port, EmscriptenGamepadEvent* ev, float delt
+ 	}
+ }
+ 
++static void ReleaseGamepad(int port) {
++	int btn;
++	for (btn = GAMEPAD_BEG_BTN; btn < GAMEPAD_BEG_BTN + GAMEPAD_BTN_COUNT; btn++) 
++	{
++		Gamepad_SetButton(port, btn, false);
++	}
++	Gamepad_SetAxis(port, PAD_AXIS_LEFT,  0, 0, 0);
++	Gamepad_SetAxis(port, PAD_AXIS_RIGHT, 0, 0, 0);
++}
++
+ void Gamepads_Process(float delta) {
+-	int i, port, res, count;
++	static cc_bool wasMenu;
++	/* While a key is being picked for a control, every button is only itself */
++	cc_bool menu = Gui.InputGrab && !Input.DownHook, switched = menu != wasMenu;
++	int i, port = 0, res, count;
+ 	if (emscripten_sample_gamepad_data() != 0) return;
++	wasMenu = menu;
  	count = emscripten_get_num_gamepads();
  	/* TODO: Unset Input.Sources & GAMEPAD_SOURCE if count == 0 for hot unplug support? */
  
 +	int standard = 0;
-+	for (i = 0; i < count; i++)
+ 	for (i = 0; i < count; i++)
 +	{
 +		EmscriptenGamepadEvent ev;
 +		if (emscripten_get_gamepad_status(i, &ev) == 0 && !strcmp(ev.mapping, "standard")) standard = 1;
 +	}
 +
- 	for (i = 0; i < count; i++)
++	/* Numbered in the order they're in, as the game stops for good when it runs out of numbers */
++	for (i = 0; i < count && port < INPUT_MAX_GAMEPADS; i++)
  	{
  		EmscriptenGamepadEvent ev;
  		res = emscripten_get_gamepad_status(i, &ev);
  		if (res != 0) continue;
 +		if (standard && strcmp(ev.mapping, "standard")) continue;
  		
- 		port = Gamepad_Connect(0xEB + i, PadBind_Defaults);
- 		ProcessGamepadInput(port, &ev, delta);
+-		port = Gamepad_Connect(0xEB + i, PadBind_Defaults);
+-		ProcessGamepadInput(port, &ev, delta);
++		Gamepad_Connect(0xEB + port, PadBind_Defaults);
++		ProcessGamepadInput(port, &ev, delta, menu, switched);
++		port++;
+ 	}
++	/* What a controller held as it went away is let go */
++	for (; port < INPUT_MAX_GAMEPADS; port++) ReleaseGamepad(port);
+ }
+ 
+ 
 diff --git a/src/webclient/interop_web.js b/src/webclient/interop_web.js
 index 807939a..c48b4cd 100644
 --- a/src/webclient/interop_web.js

@@ -54,7 +54,7 @@
   if (!ok) {
     $('head').textContent = 'This link has no result in it. Scan the code on the car screen again.';
   } else {
-    const head = d ? `Daily Pokémon Guess #${d} ${g}/${of}` : `Daily Pokémon Guess, free play Gen ${f.replace('-', '–')}: ${g}/${of}`;
+    const head = d ? `Daily Pokémon Guess #${d} ${g}/${of}` : `Daily Pokémon Guess, free play Gen ${[...new Set(f.split('-'))].join('–')}: ${g}/${of}`;
     const squares = m.split('-').map(row => [...row].map(n => EMOJI[n]).join('')).join('\n');
     const text = `${head}\n${squares}`;
     $('head').textContent = head;

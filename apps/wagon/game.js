@@ -70,7 +70,7 @@ export const STOPS = {
   snake: { name: 'Snake River crossing', short: 'Snake River', kind: 'river', river: { depth: 4.2, width: 1000, guide: 2 }, region: 'desert', next: [['boise', 114]], at: [42.95, -115.3] },
   boise: { name: 'Fort Boise', short: 'Fort Boise', kind: 'fort', store: 2.25, region: 'desert', next: [['blue', 160]], at: [43.8, -116.95] },
   blue: { name: 'Blue Mountains', short: 'Blue Mountains', kind: 'landmark', region: 'forest', rough: true, next: [['dalles', 125]], at: [45.45, -118.3] },
-  dalles: { name: 'The Dalles', short: 'The Dalles', kind: 'landmark', region: 'desert', next: [['valley', 100, 'barlow'], ['valley', 0, 'raft']], at: [45.6, -121.18] },
+  dalles: { name: 'The Dalles', short: 'The Dalles', kind: 'landmark', region: 'desert', next: [['valley', 100, 'barlow'], ['valley', 100, 'raft']], at: [45.6, -121.18] },
   valley: { name: 'Willamette Valley', short: 'Willamette Valley', kind: 'end', region: 'forest', rough: true, at: [45.36, -122.6] },
 };
 
@@ -238,7 +238,7 @@ function sickness(s) {
 }
 
 function lose(s, frac, keys = ['food', 'clothes', 'ammo', 'medicine', 'wheel', 'axle', 'tongue']) {
-  const gone = [];
+  const gone = {};
   for (const k of keys) {
     if (!s[k]) continue;
     let n = s[k] * frac * between(s, 0.6, 1.4);
@@ -246,9 +246,9 @@ function lose(s, frac, keys = ['food', 'clothes', 'ammo', 'medicine', 'wheel', '
     n = clamp(n, 0, s[k]);
     if (!n) continue;
     s[k] -= n;
-    gone.push(amount(k, n));
+    gone[k] = (gone[k] || 0) + n;   // a thief may go for the same thing twice
   }
-  return gone;
+  return Object.entries(gone).map(([k, n]) => amount(k, n));
 }
 
 export function amount(k, n) {
@@ -277,6 +277,8 @@ function die(s, p, cause, say) {
 }
 
 // ---------- one day ----------
+
+const STORM = 'You shelter from the storm.';
 
 // mode: 'travel' moves the wagon; 'rest' heals; 'camp' (hunting, trading,
 // waiting at a river) passes the day without the strain of travel.
@@ -328,6 +330,7 @@ export function advance(s, mode = 'travel') {
       s.miles += moved;
     }
   }
+  if (s.lostWhy === STORM) s.lost = 0;   // it costs the next day at most, however that one was spent
   s.movedToday = moved;
 
   // food
@@ -450,15 +453,15 @@ function happen(s, mode, moved, say) {
   switch (kind) {
     case 'broken': {
       const part = pick(s, PARTS);
-      const name = PART_NAME[part];
+      const broke = `${part === 'axle' ? 'An' : 'A'} ${PART_NAME[part]} broke`;
       if (s[part] > 0) {
         s[part]--;
-        say(`A ${name} broke on the rough trail. You fit your spare (${s[part]} left).`);
+        say(`${broke} on the rough trail. You fit your spare (${s[part]} left).`);
       } else if (chance(s, s.job === 'smith' ? 0.75 : 0.3)) {
-        say(`A ${name} broke, but you managed to patch it and roll on.`);
+        say(`${broke}, but you managed to patch it and roll on.`);
       } else {
         s.broken = part;
-        say(`A ${name} broke and you have no spare. The wagon can't move until it's mended. Keep trying each day, or trade for one.`);
+        say(`${broke} and you have no spare. The wagon can't move until it's mended. Keep trying each day, or trade for one.`);
       }
       break;
     }
@@ -509,8 +512,7 @@ function happen(s, mode, moved, say) {
       break;
     }
     case 'hail':
-      s.lost = Math.max(s.lost, 1);
-      s.lostWhy = 'You shelter from the storm.';
+      if (!s.lost) { s.lost = 1; s.lostWhy = STORM; }
       say('A hailstorm. You stop to shelter the oxen.');
       break;
     case 'fire': {
@@ -523,10 +525,12 @@ function happen(s, mode, moved, say) {
       else say('There is little grass for the oxen.');
       break;
     case 'goodRoad': {
-      const extra = whole(s, 4, 9);
-      s.leg.done = Math.min(s.leg.miles - 1, s.leg.done + extra);
+      // it ends short of the next stop, and only the miles made count
+      const extra = Math.min(whole(s, 4, 9), s.leg.miles - 1 - s.leg.done);
+      if (!extra) break;
+      s.leg.done += extra;
       s.miles += extra;
-      say(`A smooth, dry stretch of trail. You make ${extra} extra miles.`, false);
+      say(`A smooth, dry stretch of trail. You make ${extra} extra mile${extra === 1 ? '' : 's'}.`, false);
       break;
     }
     case 'company': {
@@ -604,7 +608,7 @@ export function cross(s, how) {
     const day = advance(s, 'camp');
     const trend = monthOf(s) >= 5 ? between(s, 0.82, 1.03) : between(s, 0.85, 1.12);
     r.depth = Math.max(0.8, Math.round(r.depth * trend * 10) / 10);
-    say(`You wait a day. The ${name} is now ${r.depth} feet deep.`, false);
+    say(`You wait a day. The ${name} is now ${r.depth} ${r.depth === 1 ? 'foot' : 'feet'} deep.`, false);
     return { notes: [...day.notes, ...notes], crossed: false };
   }
   let risk;
@@ -705,7 +709,9 @@ export function buy(s, cart) {
   cost = Math.round(cost * 100) / 100;
   if (cost > s.money + 1e-9) return false;
   s.money = Math.round((s.money - cost) * 100) / 100;
-  for (const [k, n] of Object.entries(cart)) s[k] = Math.min(ITEMS[k].max, s[k] + n);
+  // the store keeps to each item's limit itself; what was found on the trail
+  // can be past it, and buying something else mustn't take that away
+  for (const [k, n] of Object.entries(cart)) s[k] += n;
   if (s.broken && s[s.broken] > 0) { s[s.broken]--; s.broken = null; }
   return true;
 }
@@ -731,7 +737,7 @@ export function tradeOffer(s) {
 export function acceptTrade(s, o) {
   if (s[o.want] < o.wantN) return false;
   s[o.want] -= o.wantN;
-  s[o.give] = Math.min(ITEMS[o.give].max, s[o.give] + o.giveN);
+  s[o.give] += o.giveN;   // all that was paid for, even past what a store would sell
   if (o.want === 'oxen') s.lame = Math.min(s.lame, s.oxen);
   if (s.broken && s[s.broken] > 0) { s[s.broken]--; s.broken = null; }
   return true;
@@ -742,13 +748,15 @@ export function gameAbout(s) {
   const recent = s.hunted.filter(m => s.miles - m < 120).length;
   return Math.max(0.25, 1 - 0.25 * recent);
 }
+// How much meat gets back: what the healthy can carry, and the wagon has room for
 export function carryLimit(s) {
-  return Math.min(300, 100 + 40 * alive(s).filter(p => p.health >= 20 && !p.ill).length);
+  const room = Math.max(0, ITEMS.food.max - s.food);
+  return Math.min(300, 100 + 40 * alive(s).filter(p => p.health >= 20 && !p.ill).length, room);
 }
 export function afterHunt(s, shot, used) {
   s.ammo = Math.max(0, s.ammo - used);
   const carried = Math.min(shot, carryLimit(s));
-  s.food = Math.min(ITEMS.food.max, s.food + carried);
+  s.food += carried;
   s.hunted.push(s.miles);
   s.lastHunt = { shot, used, carried };
   const day = advance(s, 'camp');
@@ -759,7 +767,7 @@ export function afterHunt(s, shot, used) {
 
 export function score(s) {
   const lines = [];
-  const add = (label, pts) => { if (pts) lines.push([label, Math.round(pts)]); };
+  const add = (label, pts) => { if (Math.round(pts)) lines.push([label, Math.round(pts)]); };
   for (const p of alive(s)) add(`${p.name} (${healthWord(p.health)} health)`, 100 + p.health);
   add(amount('oxen', s.oxen), s.oxen * 8);
   add(`${Math.round(s.food)} lb of food`, s.food / 25);

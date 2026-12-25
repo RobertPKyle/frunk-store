@@ -149,8 +149,9 @@ function advance() {
   } else if (s.phase === 'rob') {
     const bots = [null, 1, 2, 3].map(seat => (seat && robOptions(s, seat)?.win ? { type: 'win' } : null));
     const mine = robOptions(s, 0);
-    const fromBot = bots.some(Boolean);
-    if (mine?.win && !fromBot) prompt = { kind: 'rob', opts: mine, bots };
+    // Of two who can win on it the first in playing order does, so that one is asked
+    const first = [1, 2, 3].map(i => (s.rob.seat + i) % 4).find(seat => (seat === 0 ? mine?.win : bots[seat]));
+    if (first === 0) prompt = { kind: 'rob', opts: mine, bots };
     else later(400, () => { resolveRob(s, bots); clack(0.7); advance(); });
   }
   render();
@@ -278,17 +279,15 @@ function handHTML() {
   }).join('');
 }
 
-// What finishes a hand of this many tiles, and how many of each could still come
+// What finishes a hand of this many tiles, and how many of each could still come.
+// A raised tile isn't one of them: it's in the hand now and on the table once thrown.
 function waitsFor(hand) {
   const p = s.players[0];
   const counts = toCounts(hand);
   const waits = waitsOf(s.cfg.rules, counts, p.melds.length);
   if (!waits.length) return [];
-  const seen = unseenFor(s, 0);
-  // the tile set aside for this question is still in the player's hand as far as counting goes
-  const own = toCounts(p.hand), asked = toCounts(hand);
+  const unseen = unseenFor(s, 0);
   return waits.map(w => {
-    const left = Math.max(0, seen[w] + (own[w] - asked[w]));
     const base = {
       rules: s.cfg.rules, concealed: [...hand, w], melds: p.melds, flowers: p.flowers,
       seatWind: seatWind(s, 0), roundWind: roundWind(s), winTile: w, rob: false,
@@ -298,7 +297,7 @@ function waitsFor(hand) {
     const discard_ = scoreHand({ ...base, selfDraw: false });
     const draw_ = scoreHand({ ...base, selfDraw: true });
     const state = discard_ && discard_.total >= min ? 'ok' : draw_ && draw_.total >= min ? 'draw' : 'low';
-    return { tile: w, left, state };
+    return { tile: w, left: unseen[w], state };
   });
 }
 
@@ -500,8 +499,7 @@ function renderMenu(confirming = false) {
   ].map(([k, label]) => `<button type="button" data-menu="${k}">${label}</button>`).join('');
 }
 
-function openRules() {
-  const rules = s?.cfg.rules ?? setup.rules;
+function openRules(rules) {
   const R = RULES[rules];
   const how = ['how1', 'how2', 'how3', 'how4', 'how5', 'how6'].map(k => `<li>${t(k, { size: R.handSize, sets: R.sets })}</li>`).join('');
   const entries = Object.entries(VALUES[rules]).sort((a, b) => a[1] - b[1]);
@@ -544,7 +542,7 @@ $('setup').addEventListener('click', e => {
 });
 $('startBtn').addEventListener('click', startGame);
 $('keepBtn').addEventListener('click', () => { $('setup').hidden = true; advance(); });
-$('howBtn').addEventListener('click', openRules);
+$('howBtn').addEventListener('click', () => openRules(setup.rules));
 $('rules').addEventListener('click', e => { if (e.target.closest('[data-close-rules]') || e.target === $('rules')) $('rules').hidden = true; });
 
 let confirmingNew = false;
@@ -563,14 +561,16 @@ $('menu').addEventListener('click', e => {
     return;
   }
   confirmingNew = false;
-  if (k === 'rules') { $('menu').hidden = true; openRules(); return; }
+  if (k === 'rules') { $('menu').hidden = true; openRules(s?.cfg.rules ?? setup.rules); return; }
   if (k === 'sound') { prefs.sound = !prefs.sound; if (prefs.sound) wakeAudio(); }
   if (k === 'speed') prefs.fast = !prefs.fast;
   if (k === 'numbers') { prefs.numbers = !prefs.numbers; render(); }
   save(PREFS_KEY, prefs);
   renderMenu();
 });
-document.addEventListener('click', e => {
+// On pointerdown: by the time a click gets here the menu has drawn itself again, and
+// a tap on it would look like a tap outside
+document.addEventListener('pointerdown', e => {
   if (!$('menu').hidden && !e.target.closest('#menu, #menuBtn')) $('menu').hidden = true;
 });
 

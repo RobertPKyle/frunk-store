@@ -26,6 +26,21 @@ games.onclick = toGames;
 $('menuItems')?.prepend(games);
 const menu = $('menuDropdown');
 
+// ---------- while the page is hidden ----------
+
+// Nothing moves then, but the game would count that time once it's shown
+// again: the shot clock would have run out and shoot for the player, and an
+// hour's worth of physics would be worked out before the next picture.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  const now = performance.now(), game = window.container;
+  if (document.hidden) { hiddenAt = now; return; }
+  if (!game) return;
+  game.last = now;
+  const shotClock = game.table.cue.aimInputs.timeoutButton;
+  if (shotClock?.start) shotClock.start += now - hiddenAt;
+});
+
 // ---------- the ⓘ help panel ----------
 
 // Its list is upstream's mouse and keyboard: with a touch screen, the
@@ -61,17 +76,31 @@ function key(code, on) {
   if (on) down.add(code); else down.delete(code);
   view?.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code, key: code, bubbles: true, cancelable: true }));
 }
-function releaseAll() { for (const code of [...down]) key(code, false); }
+// Letting go of Space is the shot, so when something else takes over (the menu,
+// a lost controller, a hidden page) the game is told its view lost the focus:
+// it then forgets the keys that were down. A shoot button still held must be
+// let go before it counts again.
+function releaseAll() {
+  if (!down.size) return;
+  down.clear();
+  holdOff = true;
+  view?.dispatchEvent(new Event('blur'));
+}
 
 // The car lists each controller twice: the device itself, and a "Tesla
-// Virtual Gamepad" copy with the standard layout (A and B swapped), and both
-// report every press. Only the standard pads are read when there are any.
-// That swap is why each action takes either of a pair of buttons.
+// Virtual Gamepad" copy with the standard layout, and both report every
+// press. Only the standard pads are read when there are any, as if they were
+// one (a phone may be next to a controller, or a second phone). Controllers
+// have A and B in different places, so each action takes either of a pair.
 // (window.fakePads stands in for real pads in the end-to-end check.)
 function readPad() {
   const pads = [...(window.fakePads || navigator.getGamepads?.() || [])].filter(Boolean);
   const standard = pads.filter(p => p.mapping === 'standard');
-  return (standard.length ? standard : pads)[0] || null;
+  if (standard.length < 2) return standard[0] || pads[0] || null;
+  return {
+    buttons: standard[0].buttons.map((b, i) => standard.find(p => p.buttons[i]?.pressed)?.buttons[i] || b),
+    axes: [0, 1, 2, 3].map(i => standard.map(p => p.axes[i] || 0).reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a))),
+  };
 }
 
 const DEAD = 0.25;
@@ -83,7 +112,7 @@ let was = {}, polling = false, lit = null, holdOff = false;
 const usable = sel => [...document.querySelectorAll(sel)].filter(b => b.offsetParent !== null && !b.disabled);
 function listButtons() {
   if (menu?.open) return usable('#menuItems .menuButton');
-  return usable('#notification button');
+  return usable('#notification button:not(.notification-high-break)');   // (those are only scores: frunk.css)
 }
 function light(b) {
   lit?.classList.remove('padlit');
@@ -163,7 +192,7 @@ function tick() {
   was = now;
 }
 
-addEventListener('gamepadconnected', () => {
+function startPolling() {
   if (polling) return;
   polling = true;
   // the press that told of the controller must be let go before it counts
@@ -171,5 +200,9 @@ addEventListener('gamepadconnected', () => {
   if (pad) was = { shoot: true, camera: true, start: true };
   holdOff = true;
   tick();
-});
+}
+addEventListener('gamepadconnected', startPolling);
+// A button still held from the start page tells of its controller while this
+// page loads, before that listener is there
+if (readPad()) startPolling();
 addEventListener('blur', releaseAll);

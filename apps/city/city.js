@@ -19,7 +19,7 @@ const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4];
 const MAX_CITIES = 8;
 const TAP_SLOP = 10;                     // px a finger may wander and still tap
 const PAINT_DELAY = 90;                  // ms before a drawing tool starts, so a second finger can make it a move
-const CONDBIT = 0x4000, POWERBIT = 0x8000, ZONEBIT = 0x0400, BIT_MASK = 0x3ff;
+const CONDBIT = 0x4000, POWERBIT = 0x8000, ZONEBIT = 0x0400, BULLBIT = 0x1000, BURNBIT = 0x2000, BIT_MASK = 0x3ff;
 const NAMES = ['Frunkton', 'Voltville', 'Regen Falls', 'Ludicrous Bay', 'Plaid Harbor', 'Kilowatt Creek', 'Gigaville',
   'Torque Town', 'Amperville', 'Sentry Springs', 'Camp Mode City', 'Wattsburg', 'Coulomb Cove', 'Range Ridge'];
 
@@ -103,7 +103,13 @@ tilesImg.src = 'engine/tiles.png';
 const spritesImg = new Image();
 spritesImg.src = 'engine/sprites.png';
 const images = Promise.all([tilesImg.decode(), spritesImg.decode()]);
-images.catch(() => ask('Can\'t load the city\'s pictures', 'Check the connection, then try again.', [['Try again', () => location.reload()]]));
+// A city can be opened before they arrive. Nothing is drawn until then, as a
+// tile drawn without them would stay black.
+let ready = false;
+images.then(() => {
+  ready = true;
+  if (!$('overviewSheet').hidden) drawOverview();
+}, () => ask('Can\'t load the city\'s pictures', 'Check the connection, then try again.', [['Try again', () => location.reload()]]));
 
 function drawTile(ctx, v, x, y, size = T) {
   ctx.drawImage(tilesImg, (v & 31) * T, (v >> 5) * T, T, T, x, y, size, size);
@@ -241,6 +247,7 @@ let forcedBudget = false;
 
 function openSheet(id) {
   closeSheets();
+  letGo();
   $(id).hidden = false;
   hideQuery();
   if (id === 'budget') fillBudget();
@@ -262,6 +269,7 @@ $('mapBtn').addEventListener('click', () => openSheet('overviewSheet'));
 // A question with buttons: [label, action, className]
 function ask(title, text, buttons) {
   closeSheets();
+  letGo();
   $('askTitle').textContent = title;
   $('askText').textContent = text;
   const row = $('askButtons');
@@ -286,6 +294,7 @@ let dirty = true;
 const view = { x: W * T / 2, y: H * T / 2, zoom: 2 };   // the screen's centre in map px, and CSS px per map px
 
 function foundCity(map, name, level) {
+  mendFires(map);
   const sim = new Simulation(map, level, Simulation.SPEED_MED);
   sim.budget.setFunds(FUNDS[level]);
   begin({ id: Date.now().toString(36), name, level, created: Date.now(), map, sim, speed: 2, reached: 0, disasters: true, autoBulldoze: true });
@@ -300,17 +309,72 @@ function openCity(id) {
     renderHome();
     return;
   }
-  data.map = data.map.map(value => ({ value }));
+  // (an older save may hold a fire that can burn: see mendFires)
+  data.map = data.map.map(value => ({ value: onFire(value & BIT_MASK) ? value & ~BURNBIT : value }));
   const map = new GameMap(W, H);
+  mendFires(map);
   const sim = new Simulation(map, data._gameLevel, Simulation.SPEED_MED, data);
+  // The engine goes over the whole map as it opens a city, but before it knows
+  // where there's power and pollution, and on top of the counts in the save:
+  // people count twice, homes decay, land is worth more and stations reach half
+  // as far. Now that it knows, it goes over the same map again, and the map is
+  // put back once more. (A tile saved without flags would keep the ones it finds
+  // on the map, so every tile is cleared first.)
+  const putBack = () => {
+    data.map.forEach((tile, i) => map.setTile(i % W, Math.floor(i / W), 0, 0));
+    map.load(data);
+  };
+  const simData = sim._constructSimData();
+  putBack();
+  sim._clearCensus();
+  sim._mapScanner.mapScan(0, W, simData);
+  // Its first step holds an evaluation too, months before the next one is due.
+  // Only an older save, without its last evaluation, needs that.
+  if (data.kept) sim.evaluation.cityEvaluation = () => { delete sim.evaluation.cityEvaluation; };
+  sim._phaseCycle = 12;   // from here to the end of the tick: land value, crime, population, stations
+  while (sim._phaseCycle) sim._simulate(simData);
+  putBack();
+  for (const part in data.kept) Object.assign(sim[part], data.kept[part]);
+  if (data.growth) sim.blockMaps.rateOfGrowthMap.data = data.growth;
   begin({
     id, name: data.name, level: data._gameLevel, created: data.created, map, sim, speed: data.speed || 2, reached: data.reached || 0,
     disasters: data.disasters ?? true, autoBulldoze: data.autoBulldoze ?? true,
   });
+  // The engine goes on with a new tick. The tick the city was saved in is done
+  // again if it hadn't got to phase 9 yet: in January that's the year's budget.
+  if (data.phase > 0 && data.phase < 10) sim._cityTime--;
+  if (sim.budget.awaitingValues) openBudget(true);
+}
+
+// Two slips of the engine that can be put right from outside it.
+// A working factory keeps marking its chimney's tile as one that can burn, even
+// while it burns, and the engine's fire code stops with an error on a fire that
+// can burn: a tile on fire keeps the flags it has.
+const onFire = v => v >= 56 && v <= 63;
+function mendFires(map) {
+  const mark = map.addTileFlags;
+  map.addTileFlags = function (x, y, flags) {
+    if (!onFire(this.getTileValue(x, y))) mark.call(this, x, y, flags);
+  };
+}
+// The yearly budget turns spending that comes to nothing (everything at 0%, or
+// no departments to pay for) up to 100%. While there's money for what the mayor
+// chose, that's what is paid.
+function mendBudget(b) {
+  const best = b._calculateBestPercentages;
+  b._calculateBestPercentages = () => {
+    const { roadPercent, firePercent, policePercent } = b;
+    const cut = best.call(b);
+    const { roadSpend: road, fireSpend: fire, policeSpend: police } = b;
+    if (road + fire + police > b.totalFunds + b.taxFund) return cut;
+    Object.assign(b, { roadPercent, firePercent, policePercent });
+    return { road, fire, police };
+  };
 }
 
 function begin(c) {
   city = c;
+  mendBudget(c.sim.budget);
   c.tools = GameTools(c.map);
   c.anim = new AnimationManager(c.map);
   c.sim.setSpeed(c.speed);
@@ -329,6 +393,7 @@ function begin(c) {
   s.addEventListener(Messages.BUDGET_NEEDED, () => openBudget(true));
 
   painted.fill(-2);
+  lastNews.clear();
   view.x = (c.map.cityCentreX + 0.5) * T;
   view.y = (c.map.cityCentreY + 0.5) * T;
   view.zoom = store.get('zoom', 2);
@@ -347,32 +412,41 @@ function begin(c) {
   hint(`Welcome to ${c.name}. Pick a tool to build.`, 5000);
 }
 
+// What the engine's own save leaves out, by the part that holds it: a budget still
+// waiting for the mayor, the last evaluation, and whether homes, shops and industry
+// wait for a stadium, an airport and a seaport. (And where the city grew and shrank
+// lately, which the Look tool tells.)
+const KEPT = {
+  budget: ['awaitingValues', 'taxFund', 'cashFlow'],
+  evaluation: ['cityYes', 'cityPop', 'cityPopDelta', 'cityAssessedValue', 'cityScoreDelta', 'problemOrder'],
+  _valves: ['resCap', 'comCap', 'indCap'],
+};
+
 function save() {
   if (!city) return true;
   const c = city, s = c.sim;
   const data = {
     version: 1, name: c.name, created: c.created, speed: c.speed, reached: c.reached,
     disasters: s.disasterManager.disastersEnabled, autoBulldoze: BaseTool.getAutoBulldoze(),
+    phase: s._phaseCycle, growth: s.blockMaps.rateOfGrowthMap.data, kept: {},
   };
+  for (const part in KEPT) data.kept[part] = Object.fromEntries(KEPT[part].map(key => [key, s[part][key]]));
   s.save(data);
   data.map = data.map.map(t => t.value);
   if (!store.set('save.' + c.id, data)) {
     toast('Couldn\'t save the city: this screen\'s storage is full.', 'bad');
     return false;
   }
-  const old = cities();
-  const before = old.find(e => e.id === c.id);
   const date = s.getDate();
   const entry = {
     id: c.id, name: c.name, level: c.level, year: date.year, month: date.month,
-    pop: s.evaluation.cityPop || before?.pop || 0, cls: s.evaluation.cityClass, funds: s.budget.totalFunds, played: Date.now(),
+    pop: s.evaluation.cityPop, cls: s.evaluation.cityClass, funds: s.budget.totalFunds, played: Date.now(),
   };
-  store.set('index', [entry, ...old.filter(e => e.id !== c.id)]);
+  store.set('index', [entry, ...cities().filter(e => e.id !== c.id)]);
   return true;
 }
 
 function leave() {
-  save();
   city = null;
   closeSheets();
   hideQuery();
@@ -380,7 +454,12 @@ function leave() {
   $('home').hidden = false;
   renderHome();
 }
-$('quitBtn').addEventListener('click', leave);
+$('quitBtn').addEventListener('click', () => {
+  if (save()) return leave();
+  ask('Leave without saving?', `This screen's storage is full, so ${city.name} can't be saved. Everything since its last save will be lost.`, [
+    ['Stay', null, ''], ['Leave', leave, 'danger'],
+  ]);
+});
 $('deleteBtn').addEventListener('click', () => {
   const c = city;
   ask(`Delete ${c.name}?`, 'The city and everything in it goes for good.', [
@@ -486,6 +565,7 @@ function buildToolbar() {
 }
 
 function selectTool(id, quiet) {
+  letGo();
   toolId = id;
   for (const b of $('tools').children) b.classList.toggle('on', b.dataset.tool === id);
   const t = toolById[id];
@@ -508,6 +588,38 @@ function outline({ x, y }) {
   return { x: x - back, y: y - back, n, colour: t.colour };
 }
 
+// Trees, shores and rubble (860 to 867 are the bulldozer's own): what auto bulldoze clears
+const clearable = tile => {
+  const v = tile.getValue();
+  return tile.isBulldozable() && ((v > 0 && v < 64) || (v >= 860 && v <= 867));
+};
+// Open water under any tile the tool would cover; no bulldozer clears that
+function onWater(p) {
+  const { x, y, n } = outline(p);
+  for (let i = 0; i < n * n; i++) {
+    const v = city.map.getTileValue(x + i % n, y + Math.floor(i / n));
+    if (v >= 2 && v <= 4) return true;
+  }
+  return false;
+}
+// The middle tiles of the buildings larger than 3 by 3, and their sizes
+const BIG = { 698: 4, 716: 6, 750: 4, 784: 4, 800: 4, 816: 4 };
+// What's left of a building whose middle has burnt, flooded or been trampled:
+// the engine's bulldozer only clears tiles marked for it, and mostly forgets to mark these
+function markRuin(x, y) {
+  const tile = city.map.getTile(x, y);
+  if (tile.isBulldozable() || tile.getValue() < 240) return;
+  // part of a building that stands? Its middle is at most this far from here
+  for (let dy = -4; dy <= 1; dy++) {
+    for (let dx = -4; dx <= 1; dx++) {
+      if (x + dx < 0 || y + dy < 0 || x + dx >= W || y + dy >= H) continue;
+      const middle = city.map.getTile(x + dx, y + dy);
+      if (middle.isZone() && Math.min(dx, dy) >= 2 - (BIG[middle.getValue()] || 3)) return;
+    }
+  }
+  tile.addFlags(BULLBIT);
+}
+
 function applyAt({ x, y }) {
   if (!city) return;
   const t = tool(), s = city.sim;
@@ -515,13 +627,21 @@ function applyAt({ x, y }) {
   if (x < 0 || y < 0 || x >= W || y >= H) return;
   const engine = city.tools[t.id];
   const a = anchor(t, x, y);
+  const clearFirst = 'Clear the land first with the bulldozer', orAuto = ', or turn on auto bulldoze in Settings';
+  const auto = BaseTool.getAutoBulldoze();
+  // roads, rails and power lines clear their way in the engine whatever the setting says
+  if (!auto && (t.id === 'road' || t.id === 'rail' || t.id === 'wire') && clearable(city.map.getTile(x, y))) return hint(`${clearFirst}${orAuto}.`);
+  if (t.id === 'bulldozer') markRuin(x, y);
   engine.doTool(a.x, a.y, s.blockMaps);
   engine.modifyIfEnoughFunding(s.budget);
   switch (engine.result) {
     case engine.TOOLRESULT_OK: worldAt = 0; break;
     case engine.TOOLRESULT_NO_MONEY: hint('Not enough money for that.'); break;
-    case engine.TOOLRESULT_NEEDS_BULLDOZE: hint('Clear the land first with the bulldozer, or turn on auto bulldoze in Settings.'); break;
-    default: if (t.kind === 'build') hint(`The ${t.name.toLowerCase()} doesn't fit there.`);
+    case engine.TOOLRESULT_NEEDS_BULLDOZE:
+      // parks never clear the land for themselves
+      if (!onWater({ x, y })) { hint(`${clearFirst}${auto || t.id === 'park' ? '' : orAuto}.`); break; }
+      // falls through: open water can't be cleared
+    default: if (t.kind === 'build' || t.id === 'park') hint(`The ${t.name.toLowerCase()} doesn't fit there.`);
   }
 }
 
@@ -540,13 +660,19 @@ function lookAt(x, y) {
   if (x < 0 || y < 0 || x >= W || y >= H) return hideQuery();
   const q = city.tools.query;
   q.doTool(x, y, city.sim.blockMaps);
-  const info = q.info, tile = city.map.getTile(x, y);
-  const rows = [['Density', info.density], ['Land value', info.landValue], ['Crime', info.crime], ['Pollution', info.pollution], ['Growth', info.growth]];
+  const info = q.info, tile = city.map.getTile(x, y), v = tile.getValue();
+  // two of the engine's own words don't go with their numbers: density runs up
+  // to 510, which it calls low again from 256, and growth from -200 to 200
+  const { populationDensityMap, rateOfGrowthMap } = city.sim.blockMaps;
+  const density = Text.densityStrings[Math.min(3, populationDensityMap.worldGet(x, y) >> 6)];
+  const rate = rateOfGrowthMap.worldGet(x, y);
+  const growth = rate < 0 ? 'Declining' : rate === 0 ? 'Stable' : rate > 100 ? 'Fast Growth' : 'Slow Growth';
+  const rows = [['Density', density], ['Land value', info.landValue], ['Crime', info.crime], ['Pollution', info.pollution], ['Growth', growth]];
   if (tile.isConductive() || tile.isZone()) rows.push(['Power', tile.isPowered() ? 'On' : 'Off']);
   const box = $('query');
   box.textContent = '';
   const h = document.createElement('h4');
-  h.textContent = info.zone;
+  h.textContent = v >= 860 && v <= 867 ? 'Rubble' : info.zone;
   const dl = document.createElement('dl');
   dl.className = 'stats';
   for (const [k, v] of rows) {
@@ -635,7 +761,14 @@ function openBudget(forced) {
   forcedBudget = forced;
   $('budgetCancel').hidden = forced;
   $('budgetNote').hidden = !forced;
-  $('budgetNote').textContent = 'It\'s the end of the year and the city can\'t pay for everything. Set the taxes and spending, then OK.';
+  // with auto budget off this comes every year, money or not
+  const b = city.sim.budget;
+  const short = b.totalFunds + b.taxFund < b.roadSpend + b.fireSpend + b.policeSpend;
+  $('budgetNote').textContent = `It's the end of the year${short ? ' and the city can\'t pay for everything' : ''}. Set the taxes and spending, then OK.`;
+  // It opens by itself, maybe under a finger or a press that was meant for the
+  // map: it takes nothing for a moment, so that can't change a tax or say OK
+  $('budgetForm').inert = true;
+  setTimeout(() => { $('budgetForm').inert = false; }, 400);
 }
 function fillBudget() {
   const b = city.sim.budget;
@@ -742,8 +875,9 @@ const LAYERS = [
   ['Land value', ramp([90, 220, 255], 'landValueMap', 250), 'Brighter is worth more. Parks, water and the city centre raise it.'],
   ['Traffic', ramp([255, 140, 40], 'trafficDensityMap', 240), 'Brighter is busier. Rail and more roads help.'],
   ['Population', ramp([160, 255, 120], 'populationDensityMap', 510), 'Brighter is more crowded.'],
-  ['Police', ramp([110, 140, 255], 'policeStationEffectMap', 1000), 'Where police departments reach.'],
-  ['Fire', ramp([255, 110, 80], 'fireStationEffectMap', 1000), 'Where fire departments reach.'],
+  // a department with all its money counts 218 where it stands and 111 in the next block
+  ['Police', ramp([110, 140, 255], 'policeStationEffectMap', 250), 'Where police departments reach.'],
+  ['Fire', ramp([255, 110, 80], 'fireStationEffectMap', 250), 'Where fire departments reach.'],
 ];
 let layer = 0;
 LAYERS.forEach(([name], i) => {
@@ -754,6 +888,7 @@ LAYERS.forEach(([name], i) => {
   $('layers').append(b);
 });
 function drawOverview() {
+  if (!ready) return;
   const c = $('overview');
   [...$('layers').children].forEach((b, i) => b.classList.toggle('on', i === layer));
   const [, make, legend] = LAYERS[layer];
@@ -785,6 +920,7 @@ const wctx = world.getContext('2d');
 const painted = new Int16Array(W * H).fill(-2);
 const values = new Array(W * H);
 let cw = 1, ch = 1, dpr = 1;
+let blank = true;    // a new size has cleared the canvas: it's drawn again even behind a sheet
 let worldAt = 0;
 let cursor = null;   // the tool's outline: { x, y, n, colour } in tiles
 
@@ -796,7 +932,7 @@ function resize() {
   mapCanvas.width = Math.round(cw * dpr);
   mapCanvas.height = Math.round(ch * dpr);
   clampView();
-  dirty = true;
+  dirty = blank = true;
 }
 new ResizeObserver(resize).observe(mapCanvas);
 
@@ -894,12 +1030,13 @@ function frame(now) {
       if (s.spriteManager.spriteList.length) dirty = true;
     }
   }
+  if (!ready) return;
   if (now - worldAt >= 33) {
     worldAt = now;
     if (paintWorld()) dirty = true;
   }
-  if (dirty && !openOverlay()) {
-    dirty = false;
+  if (dirty && (blank || !openOverlay())) {
+    dirty = blank = false;
     draw();
   }
 }
@@ -918,6 +1055,19 @@ function toWorld(px, py) {
 function toTile(p) {
   const w = toWorld(p.x, p.y);
   return { x: Math.floor(w.x / T), y: Math.floor(w.y / T) };
+}
+
+// Whatever is being pressed or drawn ends here: a sheet covers the map, or the
+// tool has changed. A finger still down does nothing until it's put down again.
+function letGo() {
+  if (gesture) {
+    clearTimeout(gesture.timer);
+    cursor = null;
+    dirty = true;
+  }
+  gesture = null;
+  pointers.clear();
+  pad.painting = null;
 }
 
 mapCanvas.addEventListener('pointerdown', e => {
@@ -999,11 +1149,14 @@ function pointerUp(e) {
   const g = gesture;
   if (!g) return;
   if (g.type === 'pinch') {
-    // the finger left behind moves the map, and never builds
-    if (pointers.size === 1) {
+    // of three fingers, the two left behind go on from where they are;
+    // the last one moves the map, and never builds
+    if (pointers.size > 1) {
+      startPinch();
+    } else if (pointers.size === 1) {
       const [[id, p]] = pointers;
       gesture = { type: 'pan', id, start: p, last: p };
-    } else if (!pointers.size) {
+    } else {
       gesture = null;
     }
     return;
@@ -1074,17 +1227,28 @@ addEventListener('keydown', e => {
 
 // The stick or D-pad moves a cursor a tile at a time; the view follows it
 const pad = { cursor: null, prev: [], dir: null, nextMove: 0, painting: null };
+const onScreen = ({ x, y }) => Math.abs((x + 0.5) * T - view.x) * view.zoom < cw / 2 && Math.abs((y + 0.5) * T - view.y) * view.zoom < ch / 2;
+// Can the player see where the cursor is? Not before its first use, after a
+// touch took the outline away, or once the map has moved from under it.
+function cursorShown() {
+  const c = pad.cursor, o = cursor;
+  return !!c && !!o && c.x >= o.x && c.y >= o.y && c.x < o.x + o.n && c.y < o.y + o.n && onScreen(c);
+}
 function pollPads(now) {
   const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(p => p && p.connected) : [];
   if (!pads.length) return;
-  // The car lists each controller twice, the raw device and a standard copy, with
-  // different numbers for the same press (A is raw 0, standard 1). Buttons and the
-  // right stick come from standard pads when there are any; raw axes agree on the left stick.
+  // The car lists each controller twice: the device itself, and a "Tesla Virtual
+  // Gamepad" copy with the standard layout. Buttons and the right stick come
+  // from standard pads when there are any; raw axes agree on the left stick. A
+  // and B are the buttons with those letters, wherever a controller has them.
   const standard = pads.filter(p => p.mapping === 'standard');
-  const [A, B] = standard.length ? [1, 0] : [0, 1];
+  const A = 0, B = 1;
   const down = [];
   let ax = 0, ay = 0, rx = 0, ry = 0;
-  for (const p of standard.length ? standard : pads) p.buttons.forEach((b, i) => { if (b.pressed) down[i] = true; });
+  for (const p of standard.length ? standard : pads) {
+    const swap = window.__frunkPad?.swapped?.(p);
+    p.buttons.forEach((b, i) => { if (b.pressed) down[swap && i < 2 ? 1 - i : i] = true; });
+  }
   for (const p of pads) {
     if (Math.abs(p.axes[0]) > Math.abs(ax)) ax = p.axes[0];
     if (Math.abs(p.axes[1]) > Math.abs(ay)) ay = p.axes[1];
@@ -1099,9 +1263,10 @@ function pollPads(now) {
   if (!city) return;
   if (openOverlay()) {
     if ((pressed(B) || pressed(9)) && !forcedBudget) closeSheets();
-    if (pressed(A) && forcedBudget) $('budgetForm').requestSubmit();
+    if (pressed(A) && forcedBudget && !$('budgetForm').inert) $('budgetForm').requestSubmit();
     return;
   }
+  const shown = cursorShown();
   if (pressed(9)) togglePause();
   if (pressed(8)) return openSheet('menu');
   if (pressed(3)) zoomStep(1);
@@ -1121,9 +1286,9 @@ function pollPads(now) {
   const dy = down[12] || ay < -0.5 ? -1 : down[13] || ay > 0.5 ? 1 : 0;
   const dir = dx || dy ? `${dx},${dy}` : null;
   const any = dir || down.some(Boolean);
-  if (any && !pad.cursor) {
-    const w = toWorld(cw / 2, ch / 2);
-    pad.cursor = { x: Math.floor(w.x / T), y: Math.floor(w.y / T) };
+  if (any && !(pad.cursor && onScreen(pad.cursor))) {
+    pad.cursor = { x: Math.min(W - 1, Math.floor(view.x / T)), y: Math.min(H - 1, Math.floor(view.y / T)) };
+    pad.painting = null;
   }
   if (!pad.cursor) return;
   let moved = false;
@@ -1145,7 +1310,9 @@ function pollPads(now) {
     clampView();
   }
   if (pressed(B)) lookAt(pad.cursor.x, pad.cursor.y);
-  if (pressed(A)) {
+  if (pressed(A) && !shown) {
+    hideQuery();   // nothing is built unseen: this press only brings the cursor up
+  } else if (pressed(A)) {
     applyAt(pad.cursor);
     pad.painting = tool().kind === 'paint' ? pad.cursor : null;
   } else if (down[A] && pad.painting && moved) {

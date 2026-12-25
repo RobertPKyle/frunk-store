@@ -12,6 +12,7 @@ const STALE = 7 * 86400_000; // places don't move; refetch weekly
 const KEEP_ARTICLES = 15;    // read before, readable offline
 const MAX_TEXT = 60_000;     // characters kept per cached article
 const GEO_MAX = 10_000;      // geosearch radius limit, m
+const GEO_LIMIT = 50;        // and the most places it gives for a circle, the closest ones
 const SAME_SPOT = 200;       // m; the car hasn't really moved, so the saved list still fits
 const WAIT = 15_000;         // give up on a request after this long
 const DEG = Math.PI / 180;
@@ -23,7 +24,8 @@ const radii = () => miles
 
 // Sections that are lists of links or sources, not reading material
 const SKIP = /^(see also|references|external links|notes|further reading|sources|bibliography|gallery|footnotes|citations|works cited|notes and references|references and notes)$/i;
-const SETTLEMENT = /\b(city|town|village|hamlet|community|census-designated|borough|municipality|suburb|neighbou?rhood|settlement)\b/i;
+// "Home rule city in Colorado", but not "City hall of ..." or "Building in the city of ..."
+const SETTLEMENT = /^((?!in |of )[^ ,]+ )*(city|town|village|hamlet|community|census-designated place|borough|municipality|suburb|neighbou?rhood|settlement)(,|$| (in|of|on|near|and|&|located|within|with) )/i;
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -34,6 +36,7 @@ const store = {
 const settings = { radius: 1, sort: 'near', ...store.get(SETTINGS_KEY) };
 let place = getPlace();
 let pages = [];      // [{ id, title, desc, lat, lon, thumb, length, dist, bearing }]
+let more = false;    // the closest circle was full, so there are more than these
 let selected = null; // page id
 let loading = false;
 let reload = false;  // place or distance changed during a search: run it again
@@ -88,7 +91,7 @@ async function api(params) {
 
 function geosearch(lat, lon, radius) {
   return api({
-    action: 'query', generator: 'geosearch', ggscoord: `${lat}|${lon}`, ggsradius: Math.round(radius), ggslimit: '50',
+    action: 'query', generator: 'geosearch', ggscoord: `${lat}|${lon}`, ggsradius: Math.round(radius), ggslimit: String(GEO_LIMIT),
     prop: 'coordinates|pageimages|description|info', piprop: 'thumbnail', pithumbsize: '160', pilimit: '50', colimit: '50',
   });
 }
@@ -99,7 +102,7 @@ async function search(lat, lon, radius) {
   const centers = [[lat, lon, Math.min(radius, GEO_MAX)]];
   if (radius > GEO_MAX) for (let b = 0; b < 360; b += 60) centers.push([...offset(lat, lon, 17_000, b), GEO_MAX]);
   const found = new Map();
-  let partial = false;
+  let partial = false, full = null;
   // One request at a time, as Wikimedia asks of API clients
   for (const [la, lo, r] of centers) {
     let data;
@@ -109,6 +112,7 @@ async function search(lat, lon, radius) {
       partial = true;
       break;
     }
+    full ??= data.query?.pages?.length === GEO_LIMIT;
     for (const p of data.query?.pages || []) {
       const c = p.coordinates?.[0];
       if (!c || found.has(p.pageid)) continue;
@@ -118,7 +122,7 @@ async function search(lat, lon, radius) {
       });
     }
   }
-  return { pages: [...found.values()], partial };
+  return { pages: [...found.values()], partial, full };
 }
 
 async function fetchArticle(title) {
@@ -202,7 +206,8 @@ function renderList() {
   });
   $('list').replaceChildren(...items);
   const where = radii()[settings.radius][0];
-  $('summary').textContent = pages.length ? `${pages.length} places within ${where}` : '';
+  const count = more && pages.length >= GEO_LIMIT ? `${pages.length}+` : pages.length;
+  $('summary').textContent = pages.length ? `${count} ${pages.length === 1 ? 'place' : 'places'} within ${where}` : '';
 }
 
 function markSelected() {
@@ -392,7 +397,7 @@ function showPlace() {
   // "Here (38.6°, -109.5°)" from the car's location reads better as a town name
   if (place && /^Here\b/.test(place.name)) {
     const town = nearestTown();
-    if (town) name = `Near ${town.title.replace(/,.*$/, '')}`;
+    if (town) name = `Near ${town.title.replace(/( \(|,).*$/, '')}`;
   }
   $('placeBtn').textContent = name;
   $('mapNote').textContent = place ? 'North is up · Tap a dot or a place in the list' : '';
@@ -416,27 +421,33 @@ async function findAndShow(force) {
   const cached = store.get(CACHE_KEY);
   const moved = cached ? distBearing(place.lat, place.lon, ...cached.key.split(',').map(Number)).dist : Infinity;
   const usable = moved <= SAME_SPOT && cached.radius >= radius;
-  selected = null;
+  // A refresh leaves an open article up: someone may be reading it
+  if (!force) { selected = null; closeArticle(); }
   note = '';
-  closeArticle();
   // A wider search already covers a closer one. Refresh at most once a minute.
   if (usable && (!force || Date.now() - cached.fetched < 60_000) && Date.now() - cached.fetched < STALE) {
     pages = cached.pages;
+    more = cached.full;
   } else {
     setMsg('Looking for places nearby…');
+    pages = [];
     $('list').replaceChildren();
     $('summary').textContent = '';
+    showPlace();
+    draw();
     try {
       const found = await search(place.lat, place.lon, radius);
-      store.set(CACHE_KEY, { key, radius: found.partial ? Math.min(radius, GEO_MAX) : radius, fetched: Date.now(), pages: found.pages });
+      store.set(CACHE_KEY, { key, radius: found.partial ? Math.min(radius, GEO_MAX) : radius, fetched: Date.now(), pages: found.pages, full: found.full });
       if (reload) return;   // these results are for the old place or distance
       pages = found.pages;
+      more = found.full;
       if (found.partial) note = 'The connection dropped, so only the closer places loaded. Tap ↻ for the rest.';
     } catch {
       if (reload) return;
       // A list from anywhere around here beats an empty screen
       if (moved < cached?.radius) {
         pages = cached.pages;
+        more = cached.full;
         note = `Couldn't reach Wikipedia. This list was saved ${ago(cached.fetched)}.`;
       } else { pages = []; note = 'Couldn\'t reach Wikipedia. Check the connection and tap ↻.'; }
     }
@@ -456,20 +467,32 @@ function setPlace(p) {
   load();
 }
 
+async function choose(options) {
+  const p = await pickPlace(options);
+  if (!p) return;
+  asked++;
+  setPlace(p);
+}
+
 // At start, a car with no fix yet stays on the saved place. A tap on Here asks.
+// A place picked meanwhile wins over a location that arrives late.
+let asked = 0;
 function locate(quiet) {
-  if (!navigator.geolocation) { pickPlace().then(setPlace); return; }
+  if (!navigator.geolocation) { choose(); return; }
+  const mine = ++asked;
   setMsg('Finding this car\'s location…');
   navigator.geolocation.getCurrentPosition(
     pos => {
+      if (mine !== asked) return;
       const p = herePlace(pos.coords.latitude, pos.coords.longitude);
       savePlace(p);
       setPlace(p);
     },
     err => {
+      if (mine !== asked) return;
       if (quiet === true && place) { showPlace(); load(); return; }
       setMsg('');
-      pickPlace({ required: !place, note: locationError(err) }).then(setPlace);
+      choose({ required: !place, note: locationError(err) });
     },
     { timeout: 12000, maximumAge: 60_000 },
   );
@@ -517,7 +540,7 @@ document.querySelectorAll('[data-sort]').forEach(b => {
   };
 });
 
-$('placeBtn').onclick = () => pickPlace().then(setPlace);
+$('placeBtn').onclick = () => choose();
 $('hereBtn').onclick = () => locate();
 $('refreshBtn').onclick = () => load(true);
 addEventListener('online', () => { if (place && (note || !pages.length)) load(true); });
@@ -531,5 +554,5 @@ addEventListener('online', () => { if (place && (note || !pages.length)) load(tr
   try { granted = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch {}
   if (granted) { locate(true); return; }
   if (place) { showPlace(); load(); return; }
-  setPlace(await pickPlace({ required: true }));
+  choose({ required: true });
 })();

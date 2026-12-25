@@ -12,6 +12,11 @@
 .notification-btn { min-height: 44px; padding-left: 16px; padding-right: 16px; }
 .about-close { width: 44px; height: 44px; font-size: 24px; }
 
+/* the best breaks in the game-over banner are links that upload them to the
+   author's site, which the hub's frame can't open: here they're only scores */
+.notification-high-break { pointer-events: none; }
+.notification-high-break-upload { display: none; }
+
 /* a controller's pick in a banner or the ☰ menu */
 .padlit { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 6px rgba(47, 168, 102, .8) !important; }
 

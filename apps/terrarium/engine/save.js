@@ -44,13 +44,19 @@ export function createStore(key, version) {
 
   // Persist on every path out of the page. visibilitychange is the only one
   // that reliably fires on mobile-style lifecycles; pagehide covers the rest.
+  //
+  // A hidden page gets no frames, so what it holds stopped when it was hidden,
+  // and was saved then. Saving again later would stamp that old state with the
+  // present, and the hours in between would never be made up.
   function autosave(getPayload, intervalMs) {
-    var timer = setInterval(function () { write(getPayload()); }, intervalMs || 10000);
-    function flush() { write(getPayload()); }
+    var timer = setInterval(flush, intervalMs || 10000);
+    function flush() {
+      if (document.visibilityState !== 'hidden') write(getPayload());
+    }
     window.addEventListener('pagehide', flush);
     window.addEventListener('beforeunload', flush);
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'hidden') flush();
+      if (document.visibilityState === 'hidden') write(getPayload());
     });
     return function stop() { clearInterval(timer); };
   }

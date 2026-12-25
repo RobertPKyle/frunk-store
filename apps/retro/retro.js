@@ -138,7 +138,18 @@ async function saveGame(name, file) {
   if (!game || !playable(game.system)) return null;
   const { system, bytes: data } = game;
   const title = cleanName(name);
-  await putRom({ id: `${title}|${data.length}`, title, system, size: data.length, added: Date.now(), data });
+  const games = await listRoms();
+  const sameConsole = g => (g.system || 'nes') === system;
+  // The same game again takes its old place. A new one is numbered if its id is
+  // taken by a game for another console (Master System and Game Gear games often
+  // have one title and size), or if its saves would be named like another's:
+  // those names hold only plain letters, so two Chinese titles look the same.
+  let id = games.find(g => g.title === title && g.size === data.length && sameConsole(g))?.id;
+  for (let n = 1; !id; n++) {
+    const next = `${n > 1 ? `${n}-` : ''}${title}|${data.length}`;
+    if (!games.some(g => g.id === next || (sameConsole(g) && plain(g.id) === plain(next)))) id = next;
+  }
+  await putRom({ id, title, system, size: data.length, added: Date.now(), data });
   navigator.storage?.persist?.().catch(() => {});   // so the browser doesn't clear the player's games to make room
   return title;
 }
@@ -295,16 +306,23 @@ function press(b) { sticky.set(b, 3); }
 // every press under different numbers: an 8BitDo Zero 2's A is raw button 0
 // but standard button 1. So when any standard pad is present, buttons come
 // only from standard pads; raw pads add only D-pad directions from their
-// axes, which agree with the standard pad. Without a standard pad, raw pads
-// are read with the usual raw layout (A 0, B 1, X 3, Y 4, L 6, R 7,
-// Select 10, Start 11).
+// axes, which agree with the standard pad, for the same player: the car lists
+// two controllers and their copies in the same order. Without a standard pad,
+// raw pads are read with the usual raw layout (A 0, B 1, X 3, Y 4, L 6, R 7,
+// Select 10, Start 11). A phone (the hub's Phone Controller) is a standard
+// pad too, with no raw device, so it says nothing about the other pads.
+const isPhone = p => /\(frunk\.store\)/.test(p.id);
+
 function padsToPlayers(pads) {
   const players = [new Set(), new Set()];
-  const standard = pads.filter(p => p.mapping === 'standard');
   const raw = pads.filter(p => p.mapping !== 'standard');
-  const first = (standard.length ? standard : raw).slice(0, 2);
+  const copies = pads.filter(p => p.mapping === 'standard' && !isPhone(p));
+  const first = pads.filter(p => p.mapping === 'standard' || !copies.length).slice(0, 2);
   first.forEach((p, i) => readPad(p, players[i]));
-  if (standard.length) for (const p of raw) padAxes(p, players[0]);
+  if (copies.length) raw.forEach((p, i) => {
+    const player = players[first.indexOf(copies[i] || copies[0])];
+    if (player) padAxes(p, player);
+  });
   return players;
 }
 
@@ -324,11 +342,14 @@ function readPad(p, out) {
     if (on(13)) out.add('down').add('ddown');
     if (on(14)) out.add('left').add('dleft');
     if (on(15)) out.add('right').add('dright');
-    // Nintendo layout: bottom face button is B, right A, left Y, top X
-    if (on(1)) out.add('a');
-    if (on(0)) out.add('b');
-    if (on(3)) out.add('x');
-    if (on(2)) out.add('y');
+    // Nintendo layout: bottom face button is B, right A, left Y, top X. A
+    // phone's have their letters on them, the other way round (A is at the
+    // bottom), so they go by letter, but for the Mega Drive's row of three.
+    const [a, b, x, y] = isPhone(p) && core?.system !== 'md' ? [0, 1, 2, 3] : [1, 0, 3, 2];
+    if (on(a)) out.add('a');
+    if (on(b)) out.add('b');
+    if (on(x)) out.add('x');
+    if (on(y)) out.add('y');
     if (on(4) || on(6)) out.add('l');
     if (on(5) || on(7)) out.add('r');
     if (on(4)) out.add('lb');
@@ -479,8 +500,9 @@ let core = null, raf = 0, paused = false, frames = 0, fpsSince = 0, refreshes = 
 // second (the car's often can't), frame rates bounce between 40 and 60 and
 // games judder. After three such seconds, show every other frame instead, a
 // steady 30 fps; the games still run at full speed. It stays on until the
-// next game starts.
-const SLOW_HZ = 54;
+// next game starts. A screen that refreshes about 30 times a second is that
+// steady already: half of it would be 15.
+const SLOW_HZ = 54, HALF_HZ = 36;
 let steady = false, slowSeconds = 0, startedAt = 0;
 
 // Tapping the frame rate shows details for checking speed in the car: how
@@ -513,7 +535,7 @@ function loop(t) {
   if (t - fpsSince >= 1000) {
     let hz = Math.round(refreshes * 1000 / (t - fpsSince));
     // the first two seconds don't count: starting a game can stall the page
-    slowSeconds = hz < SLOW_HZ && t - startedAt > 2000 ? slowSeconds + 1 : 0;
+    slowSeconds = hz < SLOW_HZ && hz > HALF_HZ && t - startedAt > 2000 ? slowSeconds + 1 : 0;
     if (!steady && slowSeconds >= 3 && core.steady) {
       steady = true;
       core.steady(true);
@@ -586,6 +608,7 @@ addEventListener('message', async e => {
   if (e.source !== parent || e.data?.frunk !== 'close') return;
   if (core && !paused) await setPaused(true);
   else if (core) await core.save();
+  await quitting;
   e.source.postMessage({ frunk: 'closed' }, e.origin);
 });
 if (parent !== window) parent.postMessage({ frunk: 'save-on-close' }, '*');
@@ -597,15 +620,16 @@ let quitting = null;    // the last game still saving after Games was tapped
 async function play(title, system, bytes, fileName) {
   cancelAnimationFrame(raf);
   if (core) await core.quit();
+  core = null;
   await quitting;
-  core = cores[CORE[system]];
+  const next = cores[CORE[system]];
   try {
-    await core.start(bytes, settings.get('sound', true), fileName);
+    await next.start(bytes, settings.get('sound', true), fileName);
   } catch (e) {
-    core = null;
     status(`Couldn't start "${title}": ${e && e.message && /\.$/.test(e.message) ? e.message : 'the emulator didn\'t load. Check the connection and try again.'}`);
     return false;
   }
+  core = next;   // only now: a core that's still starting can't be paused or saved
   status('');
   keyboard.clear(); touch.clear(); sticky.clear();
   $('title').textContent = title;
@@ -638,11 +662,13 @@ async function startGame(btn, title, run) {
   }
 }
 
+const plain = id => id.replace(/[^\w .|-]/g, '').replace('|', '-').slice(0, 80);
+
 // A file name for mGBA's saves: the same for the same game every time
 function saveName(id, system, bytes) {
   // Gearsystem tells the Game Gear and SG-1000 apart from the name, too
   const ext = system === 'gba' ? 'gba' : system === 'gb' ? (isColor(bytes) ? 'gbc' : 'gb') : system;
-  return `${id.replace(/[^\w .|-]/g, '').replace('|', '-').slice(0, 80)}.${ext}`;
+  return `${plain(id)}.${ext}`;
 }
 
 function playUrl(game, btn) {

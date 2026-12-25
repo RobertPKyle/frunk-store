@@ -62,6 +62,6 @@ export function chipName(renderer) {
   const angle = /^ANGLE \((.*)\)$/.exec(s);
   if (angle) s = angle[1].split(', ').slice(1, -1).join(', ') || angle[1];
   s = s.replace(/\((R|TM)\)/gi, '').replace(/\bMesa\b|\bDirect3D\S*|\bvs_\S+|\bps_\S+|\(0x[0-9a-f]+\)/gi, '')
-    .replace(/\s*\((?:APL|raven|navi|LLVM|DRM|radeonsi)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim();
+    .replace(/\s*\([^()]*\b(?:APL|raven|navi|LLVM|DRM|radeonsi)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim();
   return s.slice(0, 60) || 'Unknown graphics';
 }

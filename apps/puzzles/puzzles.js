@@ -24,6 +24,8 @@ const settings = {
 // A game in progress, as the puzzle's save file
 const saved = id => { try { return localStorage.getItem(`puzzles.${id}.save`); } catch { return null; } };
 const forget = id => { try { localStorage.removeItem(`puzzles.${id}.save`); } catch {} };
+// A finished game is kept too, for its size and kind
+const going = id => saved(id) && !settings.get(`${id}.done`, false);
 
 let toastTimer = 0;
 function toast(text, ms = 4000) {
@@ -66,14 +68,14 @@ async function renderLibrary() {
     t.textContent = p.title;
     const s = document.createElement('small');
     const solved = settings.get(`${p.id}.solved`, 0);
-    if (saved(p.id)) { s.textContent = 'In progress'; s.className = 'going'; }
+    if (going(p.id)) { s.textContent = 'In progress'; s.className = 'going'; }
     else s.textContent = solved ? `Solved ${solved === 1 ? 'once' : `${solved} times`}` : p.description;
     b.title = p.objective;
     b.append(img, t, s);
     b.onclick = () => play(p, b);
     return b;
   }));
-  const last = list.find(p => p.id === settings.get('last', null) && saved(p.id));
+  const last = list.find(p => p.id === settings.get('last', null) && going(p.id));
   $('continue').hidden = !last;
   if (last) {
     $('continue').textContent = `Continue ${last.title}`;
@@ -105,6 +107,7 @@ function play(p, btn) {
   const s = document.createElement('script');
   s.src = `engine/${p.id}.js`;
   s.onerror = () => {
+    clearTimeout(slow);
     current = null;
     btn?.classList.remove('busy');
     $('puzzle').hidden = true;
@@ -118,8 +121,8 @@ function play(p, btn) {
     window.post_init = () => { real(); started(); };
   };
   document.body.append(s);
-  setTimeout(() => {
-    if (ready || !current) return;
+  const slow = setTimeout(() => {
+    if (ready) return;
     $('loading').textContent = `${p.title} didn't start. Tap to go back to the puzzles.`;
     $('loading').onclick = () => location.reload();
   }, 20000);
@@ -180,6 +183,7 @@ function save() {
     const text = window.Module.UTF8ToString(ptr);
     api.freeSave(ptr);
     localStorage.setItem(`puzzles.${current.id}.save`, text);
+    settings.set(`${current.id}.done`, api.status() !== 0);
   } catch {}
 }
 
@@ -308,10 +312,10 @@ canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 
 // ---------- controllers ----------
-// Buttons by position, as in the other games: a is the right face button
-// (A on Nintendo layouts), b the bottom one, x the left, y the top. The car
-// lists a controller twice (raw and standard), so buttons come only from
-// standard pads when there is one; raw pads add D-pad directions.
+// Buttons by the letters on them, as Help names them. In a standard pad 0 to 3
+// are A, B, X and Y, but B, A, Y and X on a controller with Nintendo's letters.
+// The car lists a controller twice (raw and standard), so buttons come only
+// from standard pads when there is one; raw pads add D-pad directions.
 
 const CURSOR = { up: 0, down: 1, left: 2, right: 3 };
 const held = new Map();   // name -> time of its next repeat
@@ -330,7 +334,8 @@ function readPads() {
     const on = i => p.buttons[i]?.pressed;
     dirs(p, p.axes);
     if (p.mapping === 'standard') {
-      for (const [i, n] of [[12, 'up'], [13, 'down'], [14, 'left'], [15, 'right'], [1, 'a'], [0, 'b'], [2, 'x'], [3, 'y']]) if (on(i)) out.add(n);
+      const face = window.__frunkPad?.swapped?.(p) ? ['b', 'a', 'y', 'x'] : ['a', 'b', 'x', 'y'];
+      for (const [i, n] of [[12, 'up'], [13, 'down'], [14, 'left'], [15, 'right'], ...face.entries()]) if (on(i)) out.add(n);
     } else if (!standard.length) {
       for (const [i, n] of [[0, 'a'], [1, 'b'], [3, 'x'], [4, 'y']]) if (on(i)) out.add(n);
     }
@@ -340,7 +345,7 @@ function readPads() {
 
 function pads(t) {
   requestAnimationFrame(pads);
-  if (!ready || document.hidden || !$('help').hidden || window.dlg_dimmer) return;
+  if (!ready || document.hidden || !$('help').hidden || $('typeItem').classList.contains('open') || window.dlg_dimmer) return;
   const now = readPads();
   for (const n of now) {
     const next = held.get(n);

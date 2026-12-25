@@ -20,7 +20,7 @@
 // their pieces just wait for the session to expire.
 //
 // Car to phone (My Data's save backup):
-//   POST ?op=offer&sid=…&token=… (body) car: one encrypted piece -> { n }
+//   POST ?op=offer&sid=…&token=…&i=… (body) car: encrypted piece i -> { n }
 //   GET  ?op=fetch&sid=…&i=…           phone: offered piece i (kept, so it can retry)
 //   POST ?op=fetched&sid=…             phone: it has them all; poll's got turns 1
 //
@@ -107,8 +107,9 @@ async function confirm(sid, token, i) {
   return json({ ok: true });
 }
 
-async function offer(request, sid, token) {
+async function offer(request, sid, token, i) {
   if (!(await carAllowed(sid, token))) return fail(403, 'Not this session.');
+  if (i && !/^[1-9]\d{0,2}$/.test(i)) return fail(400, 'Bad file.');
   const length = +request.headers.get('content-length');
   if (!length || length > MAX_FILE) return fail(413, 'That piece is too big.');
   const [ttl] = await redis(['TTL', `t:${sid}`]);
@@ -117,7 +118,10 @@ async function offer(request, sid, token) {
   if (body.length > MAX_FILE || body.length < 29) return fail(413, 'That piece is too big.');
   // the same budget as the phone's uploads: one session holds at most MAX_BYTES
   // (EXPIRE: a session opened before offers existed has no counter to inherit one from)
-  const [n, total] = await redis(['INCR', `t:${sid}:on`], ['INCRBY', `t:${sid}:bytes`, body.length], ['EXPIRE', `t:${sid}:on`, ttl, 'NX']);
+  // A piece the car sends again, as the answer to it got lost, takes its own
+  // place again. My Data pages from before pieces had numbers get the next one.
+  const [next, total] = await redis(i ? ['SET', `t:${sid}:on`, i, 'EX', ttl] : ['INCR', `t:${sid}:on`], ['INCRBY', `t:${sid}:bytes`, body.length], ['EXPIRE', `t:${sid}:on`, ttl, 'NX']);
+  const n = +i || next;
   if (n > MAX_FILES || total > MAX_BYTES) return fail(413, 'That\'s more than one code can carry.');
   await redis(['SET', `t:${sid}:o:${n}`, body.toString('base64'), 'EX', ttl]);
   return json({ n });
@@ -158,7 +162,7 @@ async function handle(request) {
     if (request.method === 'GET' && op === 'poll') return await poll(sid);
     if (request.method === 'GET' && op === 'take') return await take(sid, token, q.get('i') || '');
     if (request.method === 'POST' && op === 'confirm') return await confirm(sid, token, q.get('i') || '');
-    if (request.method === 'POST' && op === 'offer') return await offer(request, sid, token);
+    if (request.method === 'POST' && op === 'offer') return await offer(request, sid, token, q.get('i') || '');
     if (request.method === 'GET' && op === 'fetch') return await fetchPiece(request, sid, q.get('i') || '');
     if (request.method === 'POST' && op === 'fetched') return await fetched(sid);
     if (request.method === 'POST' && op === 'close') return await close(sid, token);

@@ -136,21 +136,30 @@ async function load() {
   clearTimeout(retryTimer);
   if (!map) return;
   if (!closeUp()) {
-    if (!country) await attempt(async () => { country = unpackCountry(await piece('all')); paint(); });
+    if (country) settled();
+    else await attempt(async () => { country = unpackCountry(await piece('all')); paint(); });
     return;
   }
   const keys = wanted(), missing = [...keys].filter(k => !cells.has(k));
-  if (!missing.length) { loading = failed = false; return; }
-  await attempt(async () => {
-    const got = await Promise.all(missing.map(async k => [k, unpack(await piece(k))]));
+  if (!missing.length) { settled(); return; }
+  const got = await attempt(async () => {
+    const pieces = await Promise.all(missing.map(async k => [k, unpack(await piece(k))]));
     // The map may have moved on meanwhile, so keep what it needs now
     const now = closeUp() ? wanted() : keys;
-    for (const [k, list] of got) cells.set(k, list);
+    for (const [k, list] of pieces) cells.set(k, list);
     cells = new Map([...cells].filter(([k]) => now.has(k)));
     cams = [...cells.values()].flat();
     paint();
   });
-  if (!failed && closeUp() && [...wanted()].some(k => !cells.has(k))) load();
+  if (got && closeUp() && [...wanted()].some(k => !cells.has(k))) load();
+}
+
+// All that the map shows is here, so an older load that fails has nothing to report
+function settled() {
+  turn++;
+  if (!loading && !failed) return;
+  loading = failed = false;
+  render();
 }
 
 let turn = 0;
@@ -158,16 +167,14 @@ async function attempt(job) {
   const mine = ++turn;
   loading = true;
   render();
-  try {
-    await job();
-    failed = false;
-  } catch {
-    failed = true;
-  }
-  if (mine !== turn) return;   // a newer load reports for itself
+  let got = true;
+  try { await job(); } catch { got = false; }
+  if (mine !== turn) return got;   // a newer load reports for itself
   loading = false;
+  failed = !got;
   if (failed) retryTimer = setTimeout(load, RETRY);
   render();
+  return got;
 }
 
 function unpackCountry({ at, total, flock, grid }) {
@@ -257,7 +264,7 @@ for (const type of ['pointerup', 'pointercancel']) {
 function renderPlate(top, count, note) {
   $('plateTop').textContent = top;
   $('count').textContent = count;
-  $('plateBottom').textContent = flockOnly ? 'Flock cameras' : 'License plate readers';
+  $('plateBottom').textContent = `${flockOnly ? 'Flock camera' : 'License plate reader'}${count === '1' ? '' : 's'}`;
   $('note').textContent = note;
 }
 
@@ -277,7 +284,7 @@ function renderList() {
     list.sort((a, b) => a[0] - b[0]);
     const count = list.filter(([d]) => d <= m).length;
     renderPlate(`Within ${text} of ${!ref.you ? 'the map\'s center' : isHere(place) ? 'you' : place.name}`, ready ? number(count) : '–',
-      ready && !list.length ? 'No cameras are mapped around here. This map covers the US and Canada, and volunteers add cameras as they find them.' : '');
+      ready && !list.length ? `No ${flockOnly ? 'Flock ' : ''}cameras are mapped around here. This map covers the US and Canada, and volunteers add cameras as they find them.` : '');
     list = list.slice(0, LIST_MAX).map(([d, cam]) => [d, cam, bearing(ref.lat, ref.lon, cam.lat, cam.lon)]);
   }
   list.forEach(([d, cam, dir], i) => {
@@ -376,7 +383,9 @@ function tapAt(point) {
   const found = map.queryRenderedFeatures([[point.x - reach, point.y - reach], [point.x + reach, point.y + reach]], { layers: ['dot'] });
   let best = null, bestD = Infinity;
   for (const f of found) {
-    const cam = cams[f.properties.i];
+    // For a moment after more cameras load, the dots still have their numbers in the old list
+    const [lon, lat] = f.geometry.coordinates, same = c => c && Math.abs(c.lon - lon) < 1e-4 && Math.abs(c.lat - lat) < 1e-4;
+    const cam = same(cams[f.properties.i]) ? cams[f.properties.i] : cams.find(same);
     if (!cam) continue;
     const at = map.project([cam.lon, cam.lat]), d = Math.hypot(at.x - point.x, at.y - point.y);
     if (d < bestD) { best = cam; bestD = d; }
@@ -483,8 +492,9 @@ function onMove({ coords: { latitude, longitude } }) {
   setPlace(p);
   if (!map) return;
   // Fixes come about once a second and move the map a few pixels, so it steps:
-  // sliding would keep the car's GPU drawing the whole time
-  if (follow) map.jumpTo({ center: [p.lon, p.lat], zoom: closeUp() ? map.getZoom() : START_ZOOM });
+  // sliding would keep the car's GPU drawing the whole time. A step would also
+  // end a zoom halfway, so that finishes first.
+  if (follow && !map.isZooming()) map.jumpTo({ center: [p.lon, p.lat], zoom: closeUp() ? map.getZoom() : START_ZOOM });
   renderSoon();
 }
 
