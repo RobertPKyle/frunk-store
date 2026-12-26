@@ -271,8 +271,7 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   chances, gusts and the time zone from the National Weather Service in the
   US), shaped in `apps/_shared/forecast.js`, plus a "Tonight's sky" card
   (sunset, darkness, Moon, stargazing rating, aurora chance from the NOAA Kp
-  forecast). Needs a connection; the last forecast is cached. The shared place
-  picker searches with Photon (komoot, OpenStreetMap data).
+  forecast). Needs a connection; the last forecast is cached.
 - `apps/satellites`: visible passes of the ISS, Tiangong, Hubble, new
   Starlink trains and about 150 bright satellites, from CelesTrak orbit data
   (cached, refreshed at most every 8 hours). SGP4 comes from satellite.js
@@ -1466,6 +1465,17 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   checks it on start and moves the place once the car is more than 5 km
   away. What's Around Me, Pit Stop, Planes Overhead, Flock Camera Map, Police Tech Near You and Ticket Towns always use the car's
   location when they're allowed to.
+- `apps/_shared/placesearch.js`: the picker's search for a town, park, lake or
+  mountain. It reads lists on this site (`apps/_shared/placenames/`, GeoNames,
+  CC BY 4.0), split by the first two letters of a name, so a search loads one
+  file, tells nobody the place, and works offline once done. The lists have
+  every town of 500 people or more, smaller ones in the US and Canada, national
+  and state parks, and nature with an English Wikipedia article, also under
+  their local names, each with its time zone. "moab ut" and "paris texas" work,
+  and so does a letter or two wrong. `tools/build-placenames.mjs` makes them.
+  The search used to ask Photon's public server, which is meant for very
+  occasional searches and was found on 2026-12-25 to refuse pages on
+  frunk-apps.vercel.app.
 - `apps/_shared/awake.js`: keeps the screen on (Screen Wake Lock) while Sleep
   Sounds plays, while Campfire shows, and on the phone page while it sends
   games. The browser drops the lock when the page is hidden, so it's taken
@@ -1505,6 +1515,7 @@ npm install
 npm run stripe:setup                    # plans and portal settings in the Stripe account of .env.local's key
 npm run test:members                    # the membership API, against FRUNK_FAKE=1 npm run dev
 npm run build:towns                     # GeoNames town lists for Postcard; output is committed, rerun only to update it
+npm run build:placenames                # GeoNames name lists for the place picker's search (downloads 630 MB); output is committed, rerun only to update it
 npm run build:wasm                      # after editing apps/fractal/fractal.wat
 npm run build:doom                      # Doom and Heretic engines + Freedoom and Blasphemer (needs Docker); run before deploying apps
 npm run build:scummvm                   # ScummVM engine + free adventures (needs Docker); run before deploying apps

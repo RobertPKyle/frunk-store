@@ -1,0 +1,5 @@
+Towns, parks, lakes, mountains and islands of the world from GeoNames
+(https://www.geonames.org), licensed under Creative Commons Attribution 4.0
+(https://creativecommons.org/licenses/by/4.0/). Changed: a selection of the
+places, rounded to 0.01 degrees, with some of their names in other languages,
+split into files by the first two letters by tools/build-placenames.mjs.

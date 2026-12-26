@@ -3,12 +3,14 @@
 // Flock Camera Map, Police Tech Near You, Ticket Towns).
 // One saved place is used by every app on this origin, so picking it once is
 // enough. The picker offers the car's location, a search for any town or park
-// (Photon by komoot, over OpenStreetMap data), and a list of presets that
-// works offline.
+// (placesearch.js, in lists on this site), and a list of presets that works
+// offline.
 //
 //   import { getPlace, pickPlace } from '../_shared/place.js';
 //   const place = getPlace() || await pickPlace({ required: true });
 //   // place = { lat, lon, name, tz? }
+
+import { findPlaces } from './placesearch.js';
 
 // [name, lat, lon, time zone]
 export const CITIES = [
@@ -29,42 +31,6 @@ export const CITIES = [
 ];
 
 const KEY = 'frunk.place';
-// Photon is made for search as you type (Nominatim's rules forbid that) and
-// sends CORS headers. Its public server asks for fair use, so the search waits
-// for a pause in typing and remembers answers for the session.
-const GEOCODE = 'https://photon.komoot.io/api/';
-// Streets and house numbers aren't places to pick for a forecast or a sky
-const LAYERS = ['city', 'district', 'locality', 'county', 'state', 'country', 'other'];
-// Of the rest, towns, regions, parks, peaks, lakes and campgrounds; not the
-// hotels, shops and buildings that share a town's name
-const isPlace = ({ osm_key: k, osm_value: v }) => k === 'place' || k === 'boundary' || k === 'natural' ||
-  (k === 'leisure' && (v === 'park' || v === 'nature_reserve')) || (k === 'tourism' && v === 'camp_site');
-const searched = new Map();
-
-async function geocode(q) {
-  const key = q.toLowerCase();
-  if (searched.has(key)) return searched.get(key);
-  const url = `${GEOCODE}?${new URLSearchParams([['q', q], ['limit', '25'], ['lang', 'en'], ...LAYERS.map(l => ['layer', l])])}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const { features = [] } = await res.json();
-  const { zoneFor } = await import('./timezones.js');
-  const seen = new Set(), results = [];
-  for (const f of features) {
-    const p = f.properties || {}, [lon, lat] = f.geometry?.coordinates || [];
-    if (!p.name || !isPlace(p) || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-    // The same town often comes back as its boundary and as its center point
-    const detail = [p.state, p.country].filter(v => v && v !== p.name).join(', ');
-    const id = `${p.name}|${detail}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    // A state is its own state: the search gives it none
-    results.push({ name: p.name, detail, lat, lon, tz: zoneFor(lat, lon, p.countrycode, p.state || p.name) });
-    if (results.length === 12) break;
-  }
-  searched.set(key, results);
-  return results;
-}
 
 export function getPlace() {
   try {
@@ -174,7 +140,7 @@ export function pickPlace({ required = false, note = '' } = {}) {
       el('div', { className: 'fp-row' }, geoBtn, status),
       el('div', { className: 'fp-row' }, search),
       list,
-      el('p', { className: 'fp-credit', textContent: 'Search by Photon (komoot) · place data © OpenStreetMap contributors' }),
+      el('p', { className: 'fp-credit', textContent: 'Place names from GeoNames (CC BY 4.0)' }),
     );
 
     let done = false;
@@ -207,11 +173,10 @@ export function pickPlace({ required = false, note = '' } = {}) {
         const mine = ++seq;
         status.textContent = 'Searching…';
         try {
-          const results = await geocode(q);
+          const results = await findPlaces(q);
           if (mine !== seq) return;
           status.textContent = results.length ? '' : 'No matches. Try a nearby town.';
-          list.replaceChildren(...results.map(r => option(r.name, r.detail,
-            { lat: +r.lat.toFixed(4), lon: +r.lon.toFixed(4), name: r.name, ...(r.tz && { tz: r.tz }) })));
+          list.replaceChildren(...results.map(({ detail, ...place }) => option(place.name, detail, place)));
         } catch {
           if (mine !== seq) return;
           status.textContent = 'Search needs a connection. Pick from the list instead.';
@@ -220,7 +185,7 @@ export function pickPlace({ required = false, note = '' } = {}) {
           const hits = CITIES.filter(([name]) => name.toLowerCase().includes(q.toLowerCase()));
           if (hits.length) list.replaceChildren(...hits.map(([name, lat, lon, tz]) => option(name, '', { lat, lon, name, tz })));
         }
-      }, 400);
+      }, 200);
     };
 
     geoBtn.onclick = () => {

@@ -671,7 +671,7 @@ await check('weather loads a forecast and tonight\'s sky', async () => {
   await Promise.race([picker.waitFor({ timeout: 5000 }), appFrame().locator('#temp').filter({ hasText: /°/ }).waitFor({ timeout: 5000 })]).catch(() => {});
   if (!(await picker.isVisible())) await appFrame().locator('#placeBtn').click();
   await picker.locator('.fp-search').fill('Moab');
-  // Search results carry a time zone (Photon has none; it comes from the country and state)
+  // Search results carry a time zone
   await picker.getByRole('button', { name: /Moab.*Utah/ }).first().click();
   const frame0 = page.frames().find(f => f.url().includes('/weather/'));
   const picked = await frame0.evaluate(() => JSON.parse(localStorage.getItem('frunk.place')));
@@ -5558,23 +5558,41 @@ await check('a place from the car\'s location follows the car', async () => {
   await page.context().clearPermissions();
 });
 
-await check('a place from the search gets the clock kept there', async () => {
-  const { zoneFor } = await import('../apps/_shared/timezones.js');
-  const wrong = [
-    ['Miami', 25.76, -80.19, 'US', 'Florida', 'America/New_York'],
-    ['Destin', 30.39, -86.5, 'US', 'Florida', 'America/Chicago'],
-    ['Phoenix', 33.45, -112.07, 'US', 'Arizona', 'America/Phoenix'],
-    ['Kayenta, in the Navajo Nation', 36.73, -110.25, 'US', 'Arizona', 'America/Denver'],
-    ['First Mesa, of the Hopi', 35.84, -110.38, 'US', 'Arizona', 'America/Phoenix'],
-    ['Nashville', 36.16, -86.78, 'US', 'Tennessee', 'America/Chicago'],
-    ['Dayton, Tennessee', 35.49, -85.01, 'US', 'Tennessee', 'America/New_York'],
-    ['Québec', 46.81, -71.21, 'CA', 'Quebec', 'America/Toronto'],
-    ['Calgary', 51.05, -114.07, 'CA', 'Alberta', 'America/Edmonton'],
-    ['Alice Springs', -23.7, 133.88, 'AU', 'Northern Territory', 'Australia/Darwin'],
-    ['Dunedin', -45.87, 170.5, 'NZ', 'Otago', 'Pacific/Auckland'],
-    ['Guam', 13.47, 144.75, 'US', undefined, 'Pacific/Guam'],
-  ].map(([name, lat, lon, cc, state, tz]) => [name, tz, zoneFor(lat, lon, cc, state)]).filter(([, tz, got]) => got !== tz);
-  if (wrong.length) throw new Error(wrong.map(([name, tz, got]) => `${name}: ${got}, not ${tz}`).join('; '));
+await check('the place search finds towns, parks and other names, and the clock kept there', async () => {
+  const wrong = [], p = await browser.newPage();
+  await p.goto(`${appsBase}/weather/`);
+  for (const [typed, name, detail, tz] of [
+    ['moab', 'Moab', 'Utah', 'America/Denver'],
+    ['Miami', 'Miami', 'Florida', 'America/New_York'],
+    ['destin', 'Destin', 'Florida', 'America/Chicago'],
+    ['Phoenix', 'Phoenix', 'Arizona', 'America/Phoenix'],
+    ['kayenta', 'Kayenta', 'Arizona', 'America/Denver'],         // in the Navajo Nation
+    ['first mesa', 'First Mesa', 'Arizona', 'America/Phoenix'],   // of the Hopi
+    ['dayton tn', 'Dayton', 'Tennessee', 'America/New_York'],
+    ['Springfield, IL', 'Springfield', 'Illinois', 'America/Chicago'],
+    ['paris texas', 'Paris', 'Texas', 'America/Chicago'],
+    ['st george', 'Saint George', 'Utah', 'America/Denver'],
+    ['vegas', 'Las Vegas', 'Nevada', 'America/Los_Angeles'],
+    ['san fran', 'San Francisco', 'California', 'America/Los_Angeles'],
+    ['alberquerque', 'Albuquerque', 'New Mexico', 'America/Denver'],
+    ['mexican hat', 'Mexican Hat', 'Utah', 'America/Denver'],
+    ['zion', 'Zion National Park', 'Utah', 'America/Denver'],
+    ['dead horse point', 'Dead Horse Point State Park', 'Utah', 'America/Denver'],
+    ['lake tahoe', 'Lake Tahoe', 'California', 'America/Los_Angeles'],
+    ['banff national', 'Banff National Park', 'Alberta', 'America/Edmonton'],
+    ['quebec', 'Québec', 'Quebec', 'America/Toronto'],
+    ['alice springs', 'Alice Springs', 'Northern Territory', 'Australia/Darwin'],
+    ['dunedin', 'Dunedin', 'Otago', 'Pacific/Auckland'],
+    ['München', 'Munich', 'Bavaria', 'Europe/Berlin'],
+    ['köln', 'Cologne', 'North Rhine-Westphalia', 'Europe/Berlin'],
+    ['上海', 'Shanghai', 'China', 'Asia/Shanghai'],
+    ['京都', 'Kyoto', 'Japan', 'Asia/Tokyo'],
+  ]) {
+    const found = await p.evaluate(async q => (await (await import('/_shared/placesearch.js')).findPlaces(q))[0], typed).catch(e => ({ name: e.message }));
+    if (found?.name !== name || !found.detail.includes(detail) || found.tz !== tz) wrong.push(`"${typed}" gave ${JSON.stringify(found)}`);
+  }
+  await p.close();
+  if (wrong.length) throw new Error(wrong.join('; '));
 });
 
 await check('an app and the hub\'s icons, seen once, open again with no connection', async () => {

@@ -5,6 +5,7 @@ node_modules
 .e2e
 tools/.doom-build
 tools/.towns-build
+tools/.placenames-build
 tools/.policetech-build
 tools/.tickettowns-build
 apps/doom/freedoom/*.wad.gz

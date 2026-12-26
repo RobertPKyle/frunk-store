@@ -45,6 +45,7 @@
     "test:pad": "node tools/test-pad.mjs",
     "pad:reports": "node tools/pad-reports.mjs",
     "build:towns": "node tools/build-towns.mjs",
+    "build:placenames": "node tools/build-placenames.mjs",
     "test:members": "node tools/test-members.mjs",
     "test:mahjong": "node tools/test-mahjong.mjs",
     "test:wagon": "node tools/test-wagon.mjs",

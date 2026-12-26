@@ -10,9 +10,10 @@ US extras    National Weather Service (https://www.weather.gov), open data:
              rain chances, gusts and the time zone for US places.
 Aurora       NOAA Space Weather Prediction Center Kp forecast
              (https://www.swpc.noaa.gov), public domain.
-Place search Photon by komoot (https://photon.komoot.io), with data from
-             OpenStreetMap contributors (ODbL), credited in the place picker.
-             Time zones for found places come from the tz database's zone.tab
-             (public domain), in ../_shared/timezones.js.
+
+Data in this repository:
+
+Place names  GeoNames (https://www.geonames.org), CC BY 4.0, credited in the
+             place picker. See ../_shared/placenames/NOTICE.
 
 None of these sources endorses this app.
