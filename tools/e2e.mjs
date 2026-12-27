@@ -390,6 +390,71 @@ await check('hub fits a phone, with the phone controller\'s banner and sheet', a
   }
 });
 
+await check('Post to X: a code on the car, one post from the phone', async () => {
+  const contexts = [await outsider({ viewport: { width: 773, height: 601 }, hasTouch: true }), await outsider({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true })];
+  try {
+    for (const c of contexts) c.setDefaultTimeout(10000);
+    const [car, phone] = await Promise.all(contexts.map(c => c.newPage()));
+    const wrong = [];
+    for (const p of [car, phone]) p.on('pageerror', e => wrong.push(e.message));
+    // the newest app that's something to post about: My Data isn't
+    await car.addInitScript(() => localStorage.setItem('hub.recent', JSON.stringify(['mydata', 'pinball', 'weather'])));
+    await car.goto(base + '/');
+    await car.locator('#recent .post-btn').click();
+    const code = car.locator('#postQr a');
+    await code.locator('img').waitFor();   // the library draws on a hidden canvas, and shows it as an image
+    if (!(await car.locator('#postHow').textContent()).includes('Pinball')) throw new Error('the sheet names another app');
+    await car.screenshot({ path: shots + 'post-car.png' });
+    const link = await code.getAttribute('href');
+    await car.keyboard.press('Escape');
+    await car.locator('#postSheet').waitFor({ state: 'hidden' });
+
+    await phone.goto(link);
+    await phone.locator('#picture').waitFor();
+    await phone.waitForFunction(() => document.getElementById('picture').naturalWidth === 1200);
+    const text = await phone.locator('#text').textContent();
+    if (!text.includes('playing Pinball') || /\w\.\w/.test(text)) throw new Error(`the post says "${text}"`);   // a link would cost more
+    const write = await phone.locator('#write').getAttribute('href');
+    if (!write.startsWith('https://x.com/intent/post?text=Parked%20') || !write.endsWith('app%2Fpinball')) throw new Error(`the link to write it: ${write}`);
+    await phone.screenshot({ path: shots + 'post-phone.png' });
+    if (!dev) return;   // no real posts from here
+
+    const log = async () => (await fetch(`http://127.0.0.1:${Number(new URL(appsBase).port) + 2}/log`)).json();
+    const had = (await log()).posts.length;
+    const send = async choice => {
+      await phone.goto(link);
+      await phone.locator('#form button').click();
+      await phone.locator(choice).click();
+      await phone.locator('#msg').waitFor();
+    };
+    await send('#cancel');
+    if (!phone.url().includes('e=no') || (await log()).posts.length !== had) throw new Error('refusing at X still posted');
+    await send('#allow');
+    const now = await log();
+    if (had === 0) {   // the pretend X, as the real one, takes the same words once
+      if (now.posts.length !== 1 || now.posts[0].text !== text) throw new Error(`it posted ${JSON.stringify(now.posts)}`);
+      if (await phone.locator('#see').getAttribute('href') !== `https://x.com/i/status/${now.posts[0].id}`) throw new Error('no link to the post');
+      await phone.screenshot({ path: shots + 'post-done.png' });
+      await send('#allow');
+    }
+    if (!phone.url().includes('e=same') || await phone.locator('#form').isVisible()) throw new Error('the same post again was not turned down');
+    if ((await log()).live) throw new Error('a sign-in was not handed back');
+    // a sign-in begun in another browser ends here with nothing
+    await phone.goto(`${appsBase}/api/x?state=abc&code=def`);
+    await phone.locator('#msg').waitFor();
+    if (!phone.url().startsWith(`${base}/post/`) || !phone.url().includes('e=old')) throw new Error(`a stray sign-in went to ${phone.url()}`);
+    if (wrong.length) throw new Error(wrong.join('; '));
+    for (const lang of ['de', 'nl', 'nb', 'ja', 'ko', 'zh-Hans', 'zh-Hant']) {
+      await phone.goto(`${base}/post/?app=pinball&l=${lang}`);
+      await phone.locator('#form button').waitFor();
+      const wide = await phone.evaluate(() => document.documentElement.scrollWidth);
+      if (wide > 390 || await phone.locator('#form button').textContent() === 'Sign in to X and post') throw new Error(`${lang}: ${wide} px wide, or not translated`);
+    }
+  } finally {
+    for (const c of contexts) await c.close();
+  }
+});
+
 await check('hub footer links open in the same tab', async () => {
   await page.goto(base + '/');
   await page.waitForSelector('#grid .card');

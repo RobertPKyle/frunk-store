@@ -168,7 +168,12 @@ h1 { margin: 0 0 10px; font: 600 17px/1.25 "Unbounded", system-ui, sans-serif; l
 }
 .recent-app img { flex: none; border-radius: 8px; }
 .recent-app span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.recent-app:active, .chip:active { transform: scale(.97); }
+.recent-app:active, .chip:active, .post-btn:active { transform: scale(.97); }
+/* tells X about the first of them; at the row's end */
+.post-btn {
+  min-height: 48px; margin-left: auto; padding: 8px 16px; border-radius: 14px;
+  background: transparent; border: 1px solid rgba(255, 181, 71, .45); color: var(--accent); font-size: 15px; font-weight: 600;
+}
 /* Chips to filter the grid, and a search box at the row's end */
 .toolbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; margin: 0 0 16px; }
 .toolbar[hidden] { display: none; }

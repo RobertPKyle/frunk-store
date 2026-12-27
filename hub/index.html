@@ -312,6 +312,23 @@
     </div>
   </div>
 </div>
+<!-- Post to X: the code opens /post/ on a phone (xpost.js) -->
+<div id="postSheet" class="pad-sheet" role="dialog" aria-modal="true" aria-labelledby="postTitle" hidden>
+  <div class="pad-card">
+    <div class="pad-head">
+      <h2 id="postTitle" data-i18n="postTitle">Post to X</h2>
+      <button id="postClose" class="ghost" type="button" data-i18n="padDone">Done</button>
+    </div>
+    <div class="pad-body">
+      <div id="postQr" class="pad-qr"></div>
+      <div class="pad-info">
+        <p id="postHow" class="pad-how"></p>
+        <p id="postStatus" class="pad-status" role="status"></p>
+        <p class="pad-note" data-i18n="postNote">Your phone shows the post first. Nothing goes out until you say so there.</p>
+      </div>
+    </div>
+  </div>
+</div>
 <!-- Over a game that wants a controller when there's none (padlink.js) -->
 <div id="padOffer" class="pad-offer" role="status" hidden>
   <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="16" cy="11.5" r=".6" fill="currentColor"/><circle cx="18" cy="13.5" r=".6" fill="currentColor"/></svg>

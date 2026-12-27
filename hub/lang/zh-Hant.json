@@ -121,7 +121,11 @@
     "padReady": "準備好了。在手機上按 A 開始，或掃描條碼加入玩家。",
     "padOffer": "沒有控制器？用手機就行。",
     "holdHome": "繼續按住即可返回 App 清單",
-    "holdTip": "同時按住 Select + Start 可返回 App 清單"
+    "holdTip": "同時按住 Select + Start 可返回 App 清單",
+    "postTitle": "發佈到 X",
+    "postHow": "用手機相機掃描 QR 碼，發佈關於{app}的貼文。",
+    "postNote": "手機會先顯示貼文內容。在你同意之前，不會發佈任何內容。",
+    "postError": "無法產生 QR 碼。請檢查網路連線後再試一次。"
   },
   "tags": {
     "Game": "遊戲",

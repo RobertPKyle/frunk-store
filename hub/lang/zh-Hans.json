@@ -121,7 +121,11 @@
     "padReady": "准备好了。在手机上按 A 开始，或扫描二维码添加玩家。",
     "padOffer": "没有手柄？用手机就行。",
     "holdHome": "继续按住即可返回应用列表",
-    "holdTip": "同时按住 Select + Start 可返回应用列表"
+    "holdTip": "同时按住 Select + Start 可返回应用列表",
+    "postTitle": "发布到 X",
+    "postHow": "用手机相机扫描二维码，发布关于{app}的帖子。",
+    "postNote": "手机会先显示帖子内容。在你同意之前，不会发布任何内容。",
+    "postError": "无法生成二维码。请检查网络连接后重试。"
   },
   "tags": {
     "Game": "游戏",

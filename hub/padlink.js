@@ -492,7 +492,7 @@ export function padToast(text, slot, ms = 2500) {
   toastTimer = setTimeout(() => { box.hidden = true; }, ms);
 }
 
-async function loadQr() {
+export async function loadQr() {
   if (window.QRCode) return;
   await new Promise((resolve, reject) => {
     const s = Object.assign(document.createElement('script'), { src: `${opts.appsOrigin()}/probe/qrcode.min.js`, onload: resolve, onerror: reject });

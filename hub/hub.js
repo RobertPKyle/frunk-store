@@ -5,6 +5,7 @@
 import { LANGS, EN_UI } from './i18n.js';
 import { startTokens, tokensLangChanged } from './tokens.js';
 import { initPad, padApp, padAppShown, padSheetOpen, padToast } from './padlink.js';
+import { canPost, initPost, postButton, postSheetOpen } from './xpost.js';
 
 const grid = document.getElementById('grid');
 const partnersBox = document.getElementById('partners');
@@ -460,7 +461,8 @@ searchForm.addEventListener('submit', e => {
   if (query.trim()) grid.querySelector('.card')?.click();
 });
 
-// The last few apps opened, newest first, one tap away
+// The last few apps opened, newest first, one tap away, and a button to tell
+// X about the newest
 function renderRecent() {
   if (!catalog) return;
   const apps = store.get('recent', []).map(findApp).filter(Boolean).slice(0, RECENT);
@@ -470,6 +472,8 @@ function renderRecent() {
     b.addEventListener('click', () => launch(app.id));
     return b;
   }));
+  const told = apps.find(canPost);
+  if (told) recentRow.append(postButton(told));
   recentRow.hidden = !apps.length;
 }
 
@@ -804,9 +808,10 @@ function pollPads() {
   requestAnimationFrame(pollPads);
   homeFrom = 0;
   if (!langMenu.hidden) { padDir = null; return; }
-  // the phone controller's sheet sits over the list: nothing behind it moves
-  // or opens, and a button still held when it closes doesn't count as a press
-  if (padSheetOpen()) { padDir = null; padA = padY = true; padSide = 1; return; }
+  // the phone controller's sheet, or Post to X's, sits over the list: nothing
+  // behind it moves or opens, and a button still held when it closes doesn't
+  // count as a press
+  if (padSheetOpen() || postSheetOpen()) { padDir = null; padA = padY = true; padSide = 1; return; }
   const { dir, a, star, side } = readPads();
   const now = performance.now();
   if (dir && (dir !== padDir || now >= padRepeat)) {
@@ -839,7 +844,7 @@ if ([...(navigator.getGamepads?.() ?? [])].some(Boolean)) startPads();
 
 document.addEventListener('keydown', e => {
   const dir = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[e.key];
-  if (!dir || !runner.hidden || !langMenu.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!dir || !runner.hidden || !langMenu.hidden || postSheetOpen() || e.altKey || e.ctrlKey || e.metaKey) return;
   // left and right in the search box move its caret; up and down leave it
   if (e.target === queryInput && (dir === 'left' || dir === 'right')) return;
   if (e.target === queryInput) queryInput.blur();
@@ -913,11 +918,13 @@ async function init() {
   removeEventListener('online', init);
   appsOrigin = resolveAppsOrigin(catalog.appsOrigin);
   startTokens(appsOrigin, () => lang, store);
+  const fill = (key, vars = {}) => Object.entries(vars).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, v), t(key));
+  initPost({ lang: () => lang, t: fill, appName });
   initPad({
     appsOrigin: () => appsOrigin,
     frame: () => frame,
     lang: () => lang,
-    t: (key, vars = {}) => Object.entries(vars).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, v), t(key)),
+    t: fill,
     appName,
     // a phone's Apps button: back to the list, as the car's own Apps button does
     onHome: () => { if (!runner.hidden) document.getElementById('home').click(); },

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d10">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Post to X · frunk.store</title>
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/fonts/unbounded-latin.woff2" as="font" type="font/woff2" crossorigin>
+<script type="module" src="/post/post.js"></script>
+<style>
+  @font-face { font-family: "Unbounded"; src: url("/fonts/unbounded-latin.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+  :root { --bg: #0b0d10; --card: #15181d; --line: #262b34; --text: #eef1f5; --muted: #99a2b1; --accent: #ffb547; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 18px 40px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; color: var(--text); font: 700 20px/1 "Unbounded", system-ui, sans-serif; text-decoration: none; }
+  .brand span span { color: var(--accent); }
+  h1 { margin: 14px 0 16px; font: 700 26px/1.2 "Unbounded", system-ui, sans-serif; letter-spacing: -.02em; }
+  .post { margin: 0 0 18px; padding: 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
+  .post p { margin: 0 0 12px; font-size: 18px; overflow-wrap: anywhere; }
+  .post img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; border-radius: 12px; background: #0b0d10; }
+  .go { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 56px; padding: 12px 18px; border: 0; border-radius: 14px; background: var(--accent); color: #1a1205; font: inherit; font-size: 18px; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer; }
+  .go:active { filter: brightness(.9); }
+  .go[disabled] { opacity: .6; }
+  .plain { display: flex; align-items: center; justify-content: center; min-height: 48px; margin-top: 8px; color: var(--accent); font-weight: 600; text-align: center; }
+  .fine { margin: 14px 0 0; color: var(--muted); font-size: 15px; }
+  .fine a { color: inherit; }
+  .msg { margin: 0 0 16px; padding: 12px 16px; border: 1px solid rgba(255, 159, 138, .5); border-radius: 14px; color: #ffc3b5; }
+  .msg.good { border-color: rgba(61, 220, 151, .5); color: #9ff0cc; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <a class="brand" href="/"><img src="/brand/frunk-mark-on-dark.svg" alt="" width="34" height="34"><span>frunk<span>.store</span></span></a>
+  <h1 data-t="title">Post to X</h1>
+  <p id="msg" class="msg" role="status" hidden></p>
+  <div id="post" class="post" hidden>
+    <p id="text" lang="en"></p>
+    <img id="picture" alt="" width="1200" height="630">
+  </div>
+  <form id="form" method="post" hidden>
+    <input type="hidden" name="app"><input type="hidden" name="lang">
+    <button class="go" type="submit" data-t="go">Sign in to X and post</button>
+  </form>
+  <a id="see" class="go" data-t="see" hidden>See your post</a>
+  <a id="write" class="plain" data-t="write" hidden>Write it myself in X</a>
+  <p id="fine" class="fine" hidden><span data-t="fine">This goes out as soon as you allow it on X’s page. The sign-in is used for this one post and isn’t kept.</span> <a href="/privacy/" data-t="privacy">Privacy</a></p>
+</main>
+</body>
+</html>

@@ -206,6 +206,27 @@ unlike the Tesla app's own controller (Ryzen cars and Tesla Arcade only).
 - `npm run test:pad` checks the whole round trip in Chrome with a car page
   and phone pages, Freedoom included.
 
+## Post to X
+
+A button at the end of the hub's Recent row shows a code; the phone that scans
+it gets `/post/`, with a post saying which app is open in the car and the
+app's preview image. The person signs in on X's page, allows it, and the post
+goes out. Nobody types an X password on the car's screen.
+
+- `hub/xpost.js` is the button and the code, `hub/post/` the phone's page, and
+  `apps/api/x.js` makes the words, does the OAuth 2.0 sign-in (PKCE, with the
+  client's secret) and posts. The sign-in is handed back to X in the same
+  call, and nothing about the person is stored.
+- X charges this site per post: $0.015, or $0.20 with a link in the words
+  (December 2026). So the address is in the picture only. `X_POSTS_PER_DAY`
+  (25 unless set) caps a day's posts. Past it, or without keys, the phone
+  opens X with the words filled in instead, with a link, which is free.
+- Production needs `X_CLIENT_ID` and `X_CLIENT_SECRET` on the Vercel project
+  `frunk-apps`, from an app at https://console.x.com of the type "Web App",
+  with the callback address `https://frunk-apps.vercel.app/api/x`.
+- Locally, `npm run dev` runs a pretend X (`tools/x-stub.mjs`), which the e2e
+  check uses.
+
 ## Memberships
 
 Most apps are free. Twenty-four come with a monthly plan, Basic ($10) or Full

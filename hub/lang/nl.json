@@ -121,7 +121,11 @@
     "padReady": "Klaar. Druk op A op een telefoon om te beginnen, of scan de code om een speler toe te voegen.",
     "padOffer": "Geen controller? Gebruik je telefoon.",
     "holdHome": "Blijf vasthouden om terug te gaan naar de apps",
-    "holdTip": "Houd Select + Start ingedrukt om terug te gaan naar de apps"
+    "holdTip": "Houd Select + Start ingedrukt om terug te gaan naar de apps",
+    "postTitle": "Post op X",
+    "postHow": "Scan de code met de camera van je telefoon om over {app} te posten.",
+    "postNote": "Je telefoon laat de post eerst zien. Er wordt niets geplaatst totdat je daar akkoord gaat.",
+    "postError": "Kon geen code maken. Controleer de verbinding en probeer het opnieuw."
   },
   "tags": {
     "Game": "Game",

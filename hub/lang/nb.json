@@ -121,7 +121,11 @@
     "padReady": "Klar. Trykk A på en mobil for å starte, eller skann koden for å legge til en spiller.",
     "padOffer": "Ingen kontroller? Bruk mobilen.",
     "holdHome": "Hold inne for å gå tilbake til appene",
-    "holdTip": "Hold Select + Start for å komme tilbake til appene"
+    "holdTip": "Hold Select + Start for å komme tilbake til appene",
+    "postTitle": "Legg ut på X",
+    "postHow": "Skann koden med mobilkameraet for å legge ut om {app}.",
+    "postNote": "Mobilen viser innlegget først. Ingenting legges ut før du sier ja der.",
+    "postError": "Fikk ikke laget en kode. Sjekk tilkoblingen og prøv igjen."
   },
   "tags": {
     "Game": "Spill",

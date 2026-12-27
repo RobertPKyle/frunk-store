@@ -62,6 +62,8 @@ export const EN_UI = {
   padJoined: 'Player {n} phone connected',
   padLeft: 'Player {n} phone left',
   padReady: 'Ready. Press A on a phone to start, or scan the code to add a player.',
+  postHow: 'Scan the code with your phone’s camera to post about {app}.',
+  postError: 'Could not make a code. Check the connection and try again.',
   holdHome: 'Keep holding to go back to the apps',
   holdTip: 'Hold Select + Start to come back to the apps',
 };
