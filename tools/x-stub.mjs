@@ -48,7 +48,8 @@ export function startXStub(port, callback) {
       return json({ token_type: 'bearer', expires_in: 7200, access_token: access, scope: SCOPES.join(' ') });
     }
     if (url.pathname === '/2/oauth2/revoke') {
-      const t = tokens.get(new URLSearchParams(body.toString()).get('token'));
+      const sent = new URLSearchParams(body.toString()), t = tokens.get(sent.get('token'));
+      if (sent.get('token_type_hint') !== 'access_token') return no(400, 'Missing required parameter [token_type_hint].');   // X insists, 2026-12
       if (req.headers.authorization !== basic || !t) return no(400, 'bad token');
       t.live = false;
       return json({ revoked: true });

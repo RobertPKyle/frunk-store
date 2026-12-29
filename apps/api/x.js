@@ -173,7 +173,7 @@ async function finish(request, q) {
     else console.error('post to X:', err.message);
     await undo?.();
   }
-  if (token) await ask('/2/oauth2/revoke', basic(), new URLSearchParams({ token }), 5000).catch(err => console.error('post to X:', err.message));
+  if (token) await ask('/2/oauth2/revoke', basic(), new URLSearchParams({ token, token_type_hint: 'access_token' }), 5000).catch(err => console.error('post to X:', err.message));
   return back(k.hub, id ? { ...here, ok: id } : { ...here, e }, gone);
 }
 
