@@ -21,6 +21,7 @@
     "build:rocks": "node tools/build-rocks.mjs",
     "build:sopwith": "node tools/build-sopwith.mjs",
     "build:billiards": "node tools/build-billiards.mjs",
+    "build:flight": "node tools/build-flight.mjs",
     "build:neverball": "node tools/build-neverball.mjs",
     "build:stockfish": "node tools/build-stockfish.mjs",
     "build:mahjong": "node tools/build-mahjong.mjs",

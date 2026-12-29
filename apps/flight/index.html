@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="/_shared/phonepad.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Flight Simulator</title>
+<link rel="icon" href="icon.svg">
+<style>
+  :root { --bg: #0b131d; --panel: #13202e; --card: #1b2c3e; --line: rgba(170, 210, 250, .17); --text: #edf5fc; --muted: #9db2c6;
+          --accent: #ffb347; --ink: #2a1700; --lit: #4db4ff; --danger: #d8553f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; overflow: hidden;
+               -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; touch-action: none; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .btn { min-height: 44px; padding: 8px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); white-space: nowrap; }
+  .btn.primary { background: var(--accent); border-color: transparent; color: var(--ink); font-weight: 700; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  [hidden] { display: none !important; }
+
+  /* ---------- start ---------- */
+  #start { display: flex; flex-direction: column; height: 100%; }
+  /* left padding keeps clear of the hub's Apps button */
+  header { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px 12px 8px 110px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; flex: 1; white-space: nowrap; }
+  .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 12px 16px 24px; touch-action: pan-y; }
+  .scroll > * { max-width: 1100px; }
+  h2 { margin: 20px 2px 8px; font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+  h2:first-child { margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(166px, 1fr)); gap: 10px; }
+  .plane { position: relative; display: block; padding: 0; overflow: hidden; border-radius: 14px; border: 1px solid var(--line); background: linear-gradient(#3b78b4, #9cc6e4 62%, #55794f 63%, #3a5a37); text-align: left; aspect-ratio: 16 / 11; }
+  .plane img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .plane span { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 10px 8px; background: linear-gradient(transparent, rgba(4, 12, 20, .86) 55%); font-size: 13px; line-height: 1.25; color: #d5e4f1; }
+  .plane b { display: block; font-size: 16px; color: #fff; }
+  .plane:active, .task:active { filter: brightness(1.15); }
+  .task { display: block; min-height: 64px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); text-align: left; font-size: 13px; line-height: 1.3; color: var(--muted); }
+  .task b { display: block; font-size: 16px; color: var(--text); }
+  .own { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 10px; }
+  .own .btn { min-height: 60px; }
+  .own .pick { text-align: left; font-size: 12px; line-height: 1.25; color: var(--muted); padding: 8px 12px; overflow: hidden; }
+  .own .pick b { display: block; font-size: 16px; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+  .own .primary { padding: 8px 30px; font-size: 18px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .note { font-size: 13px; color: var(--muted); margin: 6px 2px; max-width: 60em; }
+  table.keys { border-collapse: collapse; font-size: 14px; color: #c9d8e6; }
+  table.keys th, table.keys td { text-align: left; padding: 3px 18px 3px 0; vertical-align: top; }
+  table.keys th { color: var(--text); font-weight: 600; }
+  table.keys td:first-child { color: var(--muted); }
+  .legal { margin-top: 20px; font-size: 12px; color: var(--muted); user-select: text; -webkit-user-select: text; max-width: 60em; }
+  .legal p { margin: 4px 0; }
+
+  /* ---------- overlays ---------- */
+  .overlay { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 64px 16px 16px; background: rgba(4, 9, 15, .74); }
+  .sheet { display: flex; flex-direction: column; max-height: 100%; min-height: 0; max-width: 600px; padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+  .sheet h2 { margin: 0 0 10px; font-size: 20px; color: var(--text); letter-spacing: 0; text-transform: none; }
+  .sheet p { margin: 0 0 14px; font-size: 15px; color: #d3e2ef; overflow-wrap: anywhere; }
+  .sheet table { margin-bottom: 14px; }
+  .sheet .btn { min-height: 54px; }
+  #picker .sheet { width: min(720px, 100%); max-width: none; height: 100%; }
+  #picker .list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; margin: 0 -4px; padding: 4px; }
+  #picker .list h3 { margin: 12px 2px 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+  #picker .list h3:first-child { margin-top: 0; }
+  #picker .list div { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+  #picker .list .btn { text-align: left; white-space: normal; line-height: 1.2; }
+  #picker .list .on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  #picker .head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  #picker .head h2 { flex: 1; margin: 0; }
+  #loading { position: fixed; inset: 0; z-index: 4; display: grid; place-content: center; gap: 14px; text-align: center; background: var(--bg); padding: 16px; }
+  #loading b { font-size: 22px; }
+  #loadText { color: var(--muted); font-size: 15px; }
+
+  /* ---------- player ---------- */
+  #player { position: fixed; inset: 0; display: grid; grid-template-rows: 60px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); background: #000; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 110px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .screen { position: relative; min-height: 0; min-width: 0; overflow: hidden; }
+  #canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; padding: 0; background: #000; outline: none; touch-action: none; }
+  /* in flight the picture takes no touches: a stray one would press the engine's mouse button */
+  .flying #canvas { pointer-events: none; }
+
+  /* ---------- touch controls ---------- */
+  #touch { position: absolute; inset: 0; pointer-events: none; }
+  #touch > * { position: absolute; pointer-events: auto; touch-action: none; }
+  .key { min-width: 76px; height: 54px; padding: 0 6px; border-radius: 13px; border: 1px solid rgba(210, 232, 255, .42); background: rgba(8, 18, 30, .5); color: #eef6ff; font-size: 14px; font-weight: 600; line-height: 1.1; text-shadow: 0 1px 2px rgba(0, 0, 0, .8); }
+  .key small { display: block; font-size: 11px; font-weight: 500; color: #c2d6e8; }
+  .key.on { border-color: var(--lit); background: rgba(20, 84, 134, .72); }
+  .key.down { background: rgba(120, 180, 235, .6); }
+  #stick { left: 14px; bottom: 14px; width: 172px; height: 172px; border-radius: 50%; border: 2px solid rgba(210, 232, 255, .42); background: radial-gradient(rgba(8, 18, 30, .22), rgba(8, 18, 30, .52)); }
+  #stick i { position: absolute; left: 50%; top: 50%; width: 70px; height: 70px; margin: -35px 0 0 -35px; border-radius: 50%; background: rgba(214, 233, 252, .5); border: 2px solid rgba(240, 248, 255, .8); pointer-events: none; }
+  #stick::before, #stick::after { content: ''; position: absolute; background: rgba(210, 232, 255, .26); }
+  #stick::before { left: 50%; top: 14px; bottom: 14px; width: 1px; }
+  #stick::after { top: 50%; left: 14px; right: 14px; height: 1px; }
+  #throttle { right: 14px; bottom: 14px; width: 74px; height: 250px; border-radius: 16px; border: 2px solid rgba(210, 232, 255, .42); background: rgba(8, 18, 30, .5); }
+  #throttle .fill { position: absolute; left: 4px; right: 4px; bottom: 4px; height: 0; border-radius: 10px; background: rgba(77, 180, 255, .45); pointer-events: none; }
+  #throttle .ab { position: absolute; left: 4px; right: 4px; top: 4px; height: calc(20% - 4px); border-radius: 10px 10px 3px 3px; background: rgba(255, 150, 50, .3); font-size: 11px; font-weight: 600; text-align: center; padding-top: 5px; line-height: 1.1; pointer-events: none; }
+  #throttle .grip { position: absolute; left: -5px; right: -5px; height: 30px; margin-bottom: -15px; bottom: 0; border-radius: 9px; background: rgba(224, 239, 253, .86); color: #0c1a28; font-size: 13px; font-weight: 700; display: grid; place-items: center; pointer-events: none; }
+  #throttle.burn .fill { background: rgba(255, 140, 40, .62); }
+  .label { pointer-events: none !important; font-size: 12px; font-weight: 600; color: #eaf3fc; text-shadow: 0 1px 3px #000; text-align: center; }
+  #fire { right: 104px; bottom: 14px; width: 98px; height: 98px; border-radius: 50%; background: rgba(150, 34, 24, .56); border-color: rgba(255, 170, 155, .7); font-size: 17px; }
+  #fire.down { background: rgba(240, 90, 60, .8); }
+  #weapon { right: 8px; bottom: 278px; width: 86px; }
+  #flare { right: 8px; bottom: 340px; width: 86px; }
+  #gear { left: 14px; bottom: 260px; width: 82px; }
+  #flaps { left: 104px; bottom: 260px; width: 82px; }
+  #brake { left: 14px; bottom: 198px; width: 82px; }
+  #trim { left: 104px; bottom: 198px; width: 82px; }
+  #rudL { left: 206px; bottom: 14px; width: 74px; }
+  #rudR { left: 288px; bottom: 14px; width: 74px; }
+  #readout { position: absolute; left: 14px; top: 12px; padding: 7px 12px; border-radius: 12px; background: rgba(6, 14, 24, .55); font-size: 14px; line-height: 1.3; color: #cfe0ef; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #readout b { font-size: 21px; color: #fff; }
+  #readout div { white-space: nowrap; }
+  #message { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 8px 14px; border-radius: 999px; background: rgba(6, 14, 24, .78); font-size: 15px; white-space: nowrap; pointer-events: none; }
+
+  @media (max-width: 700px) {
+    .own { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bar .btn { padding: 8px 10px; }
+  }
+  @media (max-width: 520px) {   /* a phone held upright */
+    header { flex-wrap: wrap; }
+    header h1 { flex-basis: 100%; line-height: 44px; }
+    header h1 ~ .btn { flex: 1; margin-left: 0; }
+    header { padding-left: 12px; }
+    header h1 { padding-left: 98px; }
+    #player { grid-template-rows: auto minmax(0, 1fr); }
+    .bar { flex-wrap: wrap; padding-left: 12px; }
+    .bar b { flex: 1 0 100%; padding-left: 98px; line-height: 44px; }
+    .bar .btn { flex: 1; justify-content: center; white-space: nowrap; }
+    #stick { width: 140px; height: 140px; }
+    #brake, #trim { bottom: 166px; }
+    #gear, #flaps { bottom: 228px; }
+    #throttle { width: 64px; }
+    #rudL, #rudR { min-width: 0; width: 56px; padding: 0; }
+    #rudL { left: 160px; }
+    #rudR { left: 220px; }
+    #fire { right: 92px; bottom: 82px; }
+    #message { top: 82px; }
+  }
+  @media (max-height: 520px) {
+    #stick { width: 140px; height: 140px; }
+    #brake, #trim { bottom: 162px; }
+    #gear, #flaps { bottom: 222px; }
+    #throttle { height: 190px; }
+    #weapon { bottom: 218px; }
+    #flare { right: 104px; bottom: 218px; }
+    #readout { left: 204px; }
+  }
+</style>
+</head>
+<body>
+<section id="start">
+  <header>
+    <h1>Flight Simulator</h1>
+    <button class="btn" id="stickBtn" type="button"></button>
+    <button class="btn" id="sharp" type="button"></button>
+  </header>
+  <div class="scroll">
+    <h2>Fly now</h2>
+    <div class="grid" id="quick"></div>
+
+    <h2>Choose your own</h2>
+    <div class="own">
+      <button class="btn pick" id="pickPlane" type="button">Plane<b></b></button>
+      <button class="btn pick" id="pickPlace" type="button">Place<b></b></button>
+      <button class="btn pick" id="pickStart" type="button">Start<b></b></button>
+      <button class="btn pick" id="pickTime" type="button">Time<b></b></button>
+      <button class="btn primary" id="flyOwn" type="button">Fly</button>
+    </div>
+
+    <h2>Challenges</h2>
+    <div class="grid" id="challenges"></div>
+
+    <h2>Controls</h2>
+    <p class="note">The Touch / Controller button in flight swaps between the two. A phone from the hub's Phone controller works as a controller. With a small controller that has no stick, the D-pad steers and the shoulder buttons are the throttle.</p>
+    <table class="keys">
+      <tr><th></th><th>Touch</th><th>Controller</th><th>Keyboard</th></tr>
+      <tr><td>Steer</td><td>Round stick</td><td>Left stick</td><td>Arrow keys</td></tr>
+      <tr><td>Throttle</td><td>Slider</td><td>Right and left trigger</td><td>Q and A</td></tr>
+      <tr><td>Rudder</td><td>Rudder ◀ ▶</td><td>Shoulder buttons</td><td>Z, C (X centers)</td></tr>
+      <tr><td>Fire, next weapon</td><td>Fire, Weapon</td><td>A, B</td><td>Space, 2</td></tr>
+      <tr><td>Landing gear</td><td>Gear</td><td>X</td><td>G</td></tr>
+      <tr><td>Inside or outside view</td><td>View</td><td>Y</td><td>F1, F2</td></tr>
+      <tr><td>Look around</td><td></td><td>Right stick</td><td>H, J, K, N, M</td></tr>
+      <tr><td>Flaps</td><td>Flaps</td><td>D-pad down and up</td><td>F and R</td></tr>
+      <tr><td>Brakes</td><td>Brake</td><td>D-pad left</td><td>B</td></tr>
+      <tr><td>Flares, or display smoke</td><td>Flares, Smoke</td><td>D-pad right</td><td>4</td></tr>
+      <tr><td>Trim to fly level</td><td>Trim</td><td>Press the left stick</td><td>T</td></tr>
+      <tr><td>Pause</td><td>Menu</td><td>Start</td><td>Esc</td></tr>
+    </table>
+    <p class="note">To take off: throttle to full, wait for about 150 knots in a jet (60 in the Cessna), then pull back gently. Raise the gear once you climb.</p>
+
+    <div class="legal">
+      <p>YSFLIGHT by Soji Yamakawa (CaptainYS), BSD license, on ysflight-web, its browser version by the ysflight-web contributors, BSD license, with small changes for this site. See /flight/NOTICE.</p>
+      <p>frunk.store is not affiliated with or endorsed by them, or by the makers and operators of the planes. A game, not flight training. Play only while parked.</p>
+    </div>
+  </div>
+</section>
+
+<section id="picker" class="overlay" hidden aria-labelledby="pickerTitle">
+  <div class="sheet">
+    <div class="head"><h2 id="pickerTitle"></h2><button class="btn" id="pickerClose" type="button">Close</button></div>
+    <div class="list" id="pickerList"></div>
+  </div>
+</section>
+
+<section id="loading" hidden aria-live="polite">
+  <b id="loadTitle">Flight Simulator</b>
+  <span id="loadText">Loading…</span>
+</section>
+
+<section id="failed" class="overlay" hidden aria-labelledby="failedTitle">
+  <div class="sheet">
+    <h2 id="failedTitle">The simulator stopped</h2>
+    <p id="failedText"></p>
+    <div class="row"><button class="btn primary" id="failedOk" type="button">Start again</button></div>
+  </div>
+</section>
+
+<section id="player" hidden>
+  <div class="bar">
+    <b id="title"></b>
+    <button class="btn" id="inputBtn" type="button"></button>
+    <button class="btn" id="nextBtn" type="button" hidden>Next show</button>
+    <button class="btn" id="viewBtn" type="button">View</button>
+    <button class="btn" id="soundBtn" type="button">Sound on</button>
+    <button class="btn" id="menuBtn" type="button">Menu</button>
+  </div>
+  <div class="screen" id="screen">
+    <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+    <div id="touch" hidden>
+      <button class="key" id="gear" type="button">Gear<small></small></button>
+      <button class="key" id="flaps" type="button">Flaps<small></small></button>
+      <button class="key" id="brake" type="button">Brake<small></small></button>
+      <button class="key" id="trim" type="button">Trim<small>level</small></button>
+      <div id="stick"><i></i></div>
+      <button class="key" id="rudL" type="button">◀<small>Rudder</small></button>
+      <button class="key" id="rudR" type="button">▶<small>Rudder</small></button>
+      <button class="key" id="flare" type="button">Flares<small></small></button>
+      <button class="key" id="weapon" type="button">Weapon<small></small></button>
+      <button class="key" id="fire" type="button">Fire</button>
+      <div id="throttle"><div class="ab">After-<br>burner</div><div class="fill"></div><div class="grip">0</div></div>
+    </div>
+    <div id="readout" hidden><div><b id="speed"></b> kt</div><div><b id="height"></b> ft</div><div id="arms"></div></div>
+    <div id="message" hidden></div>
+  </div>
+</section>
+
+<section id="ready" class="overlay" hidden aria-labelledby="readyTitle">
+  <div class="sheet">
+    <h2 id="readyTitle"></h2>
+    <p id="readyGoal" hidden></p>
+    <table class="keys" id="readyKeys"></table>
+    <div class="row"><button class="btn primary" id="readyGo" type="button">Start flying</button><button class="btn" id="readyQuit" type="button">Other planes</button></div>
+  </div>
+</section>
+
+<section id="paused" class="overlay" hidden aria-labelledby="pausedTitle">
+  <div class="sheet">
+    <h2 id="pausedTitle">Paused</h2>
+    <div class="row"><button class="btn primary" id="resume" type="button">Carry on</button><button class="btn" id="restart" type="button">Start over</button><button class="btn" id="quit" type="button">Other planes</button></div>
+  </div>
+</section>
+
+<section id="over" class="overlay" hidden aria-labelledby="overTitle">
+  <div class="sheet">
+    <h2 id="overTitle"></h2>
+    <p id="overText"></p>
+    <div class="row"><button class="btn primary" id="overAgain" type="button">Fly again</button><button class="btn" id="overQuit" type="button">Other planes</button></div>
+  </div>
+</section>
+
+<script type="module" src="flight.js"></script>
+<script src="/sw-register.js"></script>
+</body>
+</html>

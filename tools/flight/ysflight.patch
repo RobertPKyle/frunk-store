@@ -1,0 +1,421 @@
+diff --git a/src/core/fscontrol.cpp b/src/core/fscontrol.cpp
+index 9f7a598..ae07d26 100644
+--- a/src/core/fscontrol.cpp
++++ b/src/core/fscontrol.cpp
+@@ -2688,6 +2688,12 @@ void FsCenterJoystick::RunOneStep(void)
+ 		ctl->ReadControl(*ctlAssign,joy);
+ 		state=WAITING_FOR_BUTTON;
+ 	}
++#ifdef __EMSCRIPTEN__
++	else if(WAITING_FOR_BUTTON==state)
++	{
++		state=OVER;  // frunk.store: the page has its own "ready" screen.
++	}
++#endif
+ 	else if(WAITING_FOR_BUTTON==state)
+ 	{
+ 		int key;
+diff --git a/src/core/fssimulation.cpp b/src/core/fssimulation.cpp
+index c933a97..cc9bbe2 100644
+--- a/src/core/fssimulation.cpp
++++ b/src/core/fssimulation.cpp
+@@ -9056,6 +9056,7 @@ void FsSimulation::SimDrawForeground(const ActualViewMode &actualViewMode,const
+ 			sy+=fsAsciiRenderer.GetFontHeight();
+ 			sy+=fsAsciiRenderer.GetFontHeight();
+ 		}
++#ifndef __EMSCRIPTEN__
+ 		else // if(escKeyCount==0 && demoMode!=YSTRUE)
+ 		{
+ 			if(playerPlane!=NULL && playerPlane->Prop().GetFlightState()==FSGROUNDSTATIC)
+@@ -9072,6 +9073,7 @@ void FsSimulation::SimDrawForeground(const ActualViewMode &actualViewMode,const
+ 				}
+ 			}
+ 		}
++#endif
+ 
+ 		if(mainWindowViewmode==FSGHOSTVIEW)
+ 		{
+@@ -10300,6 +10302,11 @@ void FsSimulation::SimInFlightDialogTransition(void)
+ 		GetCurrentInFlightDialog()->UpdateDialog();
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	// The page has its own buttons to end a flight.
++	return;
++#endif
++
+ 	if(NULL==GetCurrentInFlightDialog() || stationaryDlg==GetCurrentInFlightDialog())
+ 	{
+ 		FsGuiInFlightDialog *nextInFltDlg=GetCurrentInFlightDialog();
+@@ -12193,7 +12200,17 @@ void FsSimulation::SimDecideViewpoint_Common(ActualViewMode &actualViewMode,FSVI
+ 				dir.Set(0,0,dist);
+ 
+ 				YsAtt3 airAtt;
+-				if(cfgPtr->externalCameraDelay!=YSTRUE || toLookAt->GetAttitudeFromRecord(airAtt,currentTime-0.8)!=YSOK)
++#ifdef __EMSCRIPTEN__
++				// This is the page's outside view: closer behind the airplane in time, and
++				// the look axes turn around it.
++				const double cameraDelay=0.3;
++				YsAtt3 relViewAtt=this->relViewAtt;
++				relViewAtt.SetH(relViewAtt.h()+userInput.viewHdg);
++				relViewAtt.SetP(YsBound(relViewAtt.p()-userInput.viewPch*0.7,-YsPi/2.1,YsPi/2.1));
++#else
++				const double cameraDelay=0.8;
++#endif
++				if(cfgPtr->externalCameraDelay!=YSTRUE || toLookAt->GetAttitudeFromRecord(airAtt,currentTime-cameraDelay)!=YSOK)
+ 				{
+ 					airAtt=toLookAt->GetAttitude();
+ 				}
+@@ -12414,6 +12431,9 @@ YSBOOL FsSimulation::CheckContinueOneStep(void)
+ 	{
+ 		return YSFALSE;
+ 	}
++#ifdef __EMSCRIPTEN__
++	return YSFALSE;  // frunk.store: the page asks what to do next.
++#endif
+ 
+ 
+ 	if(YSTRUE!=field.CanContinue())
+@@ -13423,6 +13443,13 @@ void FsSimulation::ViewingControl(FSBUTTONFUNCTION fnc,FSUSERCONTROL userControl
+ 			focusAir=GetPlayerAirplane();
+ 		}
+ 
++#ifdef __EMSCRIPTEN__
++		if(FSBTF_OUTSIDEPLAYERVIEW3==fnc)
++		{
++			mainWindowViewmode=FSOUTSIDEPLAYER3;
++		}
++		else
++#endif
+ 		if(FSOUTSIDEPLAYER2==mainWindowViewmode)
+ 		{
+ 			mainWindowViewmode=FSOUTSIDEPLAYER3;
+@@ -13573,6 +13600,13 @@ double FsSimulation::PassedTime(void)  // <- This function must wait at least 0.
+ 		passed=0.02;
+ 	}
+ 
++	// frunk.store: after a pause (the page stops the loop) or a long hitch the
++	// flight carries on from where it was, instead of jumping ahead.
++	if(passed>0.1)
++	{
++		passed=0.1;
++	}
++
+ 	lastTime=clk;
+ 
+ 	return passed;
+diff --git a/src/core/fssimulation.h b/src/core/fssimulation.h
+index 0034ddb..d3291c2 100644
+--- a/src/core/fssimulation.h
++++ b/src/core/fssimulation.h
+@@ -416,6 +416,8 @@ public:
+ 
+ 	void SetSimulationTitle(const char str[]);
+ 
++	int FrunkViewMode(void) const{return (int)mainWindowViewmode;}  // frunk.store
++
+ 	void SetCanContinue(YSBOOL canContinue);
+ 	YSBOOL GetCanContinue(void) const;
+ 
+diff --git a/src/gui/fsmenu_sim.cpp b/src/gui/fsmenu_sim.cpp
+index 70b45eb..bf3e9f4 100644
+--- a/src/gui/fsmenu_sim.cpp
++++ b/src/gui/fsmenu_sim.cpp
+@@ -86,6 +86,10 @@ void FsGuiMainCanvas::Sim_Fly_StartTakeOffSequence(FsRunLoop::RUNMODE nextRunMod
+ 
+ 	auto world=runLoop->GetWorld();
+ 	const FsSimulation *sim=world->GetSimulation();
++#ifdef __EMSCRIPTEN__
++	// The page shows what the mission asks for, before the flight.
++	sim=nullptr;
++#endif
+ 	if(NULL!=sim && YSTRUE==sim->IsMissionGoalSet())
+ 	{
+ 		auto dlg=StartMissionGoalDialog(sim);
+diff --git a/src/main/CMakeLists.txt b/src/main/CMakeLists.txt
+index 3f8e6c2..f539bcb 100644
+--- a/src/main/CMakeLists.txt
++++ b/src/main/CMakeLists.txt
+@@ -595,7 +595,7 @@ elseif(EMSCRIPTEN)
+ 	target_link_options(ysflight${BITNESS}_gl2 PRIVATE
+ 		-sFULL_ES2=1
+ 		-sMAX_WEBGL_VERSION=2
+-		-sASSERTIONS=1
++		-sASSERTIONS=0
+ 		# Single-threaded web build: see src/CMakeLists.txt for why -pthread
+ 		# (and -sPTHREAD_POOL_SIZE / -sDEFAULT_PTHREAD_STACK_SIZE) are omitted.
+ 		-sALLOW_MEMORY_GROWTH=1
+@@ -603,18 +603,12 @@ elseif(EMSCRIPTEN)
+ 		-sFORCE_FILESYSTEM=1
+ 		-sEXIT_RUNTIME=0
+ 		-sENVIRONMENT=web
+-		-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,UTF8ToString,stringToUTF8,ENV,Asyncify
++		-sEXPORTED_RUNTIME_METHODS=FS,UTF8ToString,stringToUTF8,ENV,HEAP8,HEAPF64
+ 		-sEXPORTED_FUNCTIONS=_main,_malloc,_free
+-		# Lazy-pack on-demand: ASYNCIFY lets the engine's synchronous fopen suspend
+-		# while the shell materializes the file from OPFS (ysfw_openat.jslib overrides
+-		# __syscall_openat).  This is THE funnel for every open -- demo/flight/selection
+-		# all covered, including the no-still-delay paths the highlight prefetch missed.
+-		-sASYNCIFY=1
+-		-sASYNCIFY_STACK_SIZE=16384
+-		"SHELL:--js-library ${YSFLIGHT_WEB_PORT_DIR}/ysfw_openat.jslib"
+-		-lidbfs.js
++		# frunk.store: no add-on packs, so no ASYNCIFY either (smaller and faster),
++		# nothing kept in IndexedDB, and a trimmed copy of runtime/.
+ 		-lopenal
+-		"SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/../../runtime@/ysflight"
++		"SHELL:--preload-file ${FRUNK_RUNTIME_DIR}@/ysflight"
+ 	)
+ elseif(UNIX)
+ 	target_link_libraries(ysflight${BITNESS}_gl1 
+diff --git a/src/main/fsmain.cpp b/src/main/fsmain.cpp
+index 515dd86..0b02367 100644
+--- a/src/main/fsmain.cpp
++++ b/src/main/fsmain.cpp
+@@ -7,6 +7,10 @@
+ #include <stddef.h>
+ #include <time.h>
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
++
+ #ifdef _WIN32
+ #include <winsock2.h> // This needs to be included before windows.h (is included somewhere else.)
+ #endif
+@@ -109,6 +113,11 @@ public:
+ 
+ 	YSBOOL StepByStepInitialization(void);
+ 	void SaveWindowPositionAndSizeIfNecessary(void);
++
++	// frunk.store: the page has its own menus, and starts each flight itself
++	int FrunkFly(char args[]);
++	void FrunkEnd(void);
++	const double *FrunkState(void);
+ };
+ 
+ FsLazyWindowApplication::FsLazyWindowApplication()
+@@ -942,6 +951,127 @@ YSBOOL FsLazyWindowApplication::StepByStepInitialization(void)
+ 
+ 
+ 
++////////////////////////////////////////////////////////////
++// frunk.store: the page's side of the engine.
++//
++// The engine is loaded once and flies many flights.  The page shows its own
++// start and end screens (the engine's menu is never seen), so it needs to start
++// a flight in a running engine, to end one, and to know what the plane is doing
++// (which buttons to light, where the throttle is, whether the flight is over).
++
++// args: main()'s own options, one per line ("-freeflight\nCESSNA_172R\n...").
++// A flight that is still going is dropped.  Returns 1 if a flight started.
++int FsLazyWindowApplication::FrunkFly(char args[])
++{
++	if(true!=initialized || nullptr==runLoopPtr)
++	{
++		return 0;
++	}
++
++	char *av[32];
++	int ac=0;
++	static char programName[]="ysflight";
++	av[ac++]=programName;
++	for(char *arg=strtok(args,"\n"); nullptr!=arg && ac<32; arg=strtok(nullptr,"\n"))
++	{
++		av[ac++]=arg;
++	}
++
++	FsCommandParameter next;
++	if(YSOK!=next.RecognizeCommandParameter(ac,av))
++	{
++		return 0;
++	}
++
++	runLoopPtr->FrunkCleanUp();
++	fscp=next;
++	runLoopPtr->SetCommandParameter(fscp);
++
++	initializationCounter=7;  // The step that acts on the options.
++	StepByStepInitialization();
++
++	return (FsRunLoop::YSRUNMODE_MENU!=runLoopPtr->GetCurrentRunMode() ? 1 : 0);
++}
++
++void FsLazyWindowApplication::FrunkEnd(void)
++{
++	if(true==initialized && nullptr!=runLoopPtr)
++	{
++		runLoopPtr->FrunkCleanUp();
++	}
++}
++
++const double *FsLazyWindowApplication::FrunkState(void)
++{
++	static double st[28];
++	for(auto &s : st)
++	{
++		s=0.0;
++	}
++	if(true!=initialized || nullptr==runLoopPtr)
++	{
++		st[0]=-1.0;  // Still loading
++		return st;
++	}
++	st[0]=(double)runLoopPtr->GetCurrentRunMode();
++	st[1]=(double)runLoopPtr->FrunkSimState();
++
++	const FsWorld *w=runLoopPtr->GetWorld();
++	const FsSimulation *sim=(nullptr!=w ? w->GetSimulation() : nullptr);
++	if(nullptr==sim)
++	{
++		return st;
++	}
++	st[2]=sim->CurrentTime();
++	st[3]=(double)sim->FrunkViewMode();
++
++	const FsAirplane *air=sim->GetPlayerAirplane();
++	if(nullptr==air)
++	{
++		return st;
++	}
++	auto &prop=air->Prop();
++	st[4]=1.0;
++	st[5]=(YSTRUE==air->IsAlive() ? 1.0 : 0.0);
++	st[6]=(double)prop.GetFlightState();
++	st[7]=prop.GetThrottle();
++	st[8]=(YSTRUE==prop.GetAfterBurner() ? 1.0 : 0.0);
++	st[9]=(YSTRUE==prop.GetHasAfterburner() ? 1.0 : 0.0);
++	st[10]=prop.GetLandingGear();
++	st[11]=prop.GetFlap();
++	st[12]=prop.GetSpoiler();
++	st[13]=(YSTRUE==prop.GetBrake() ? 1.0 : 0.0);
++	const FSWEAPONTYPE woc=prop.GetWeaponOfChoice();
++	st[14]=(double)woc;
++	st[15]=(double)prop.GetNumWeapon(woc);
++	st[16]=prop.GetVelocity();
++	st[17]=air->GetPosition().y();
++	st[18]=prop.GetMach();
++	st[19]=(YSTRUE==prop.GetHasSpoiler() ? 1.0 : 0.0);
++	st[20]=(double)prop.GetNumWeapon(FSWEAPON_FLARE);
++	st[21]=(YSTRUE==prop.IsOnGround() ? 1.0 : 0.0);
++	st[22]=air->GetPosition().x();
++	st[23]=air->GetPosition().z();
++	if(YSTRUE==sim->IsMissionGoalSet())
++	{
++		st[24]=(YSTRUE==sim->GetMissionGoal().TestAllMissionGoalIsSatisfied(sim) ? 2.0 : 1.0);
++	}
++	for(auto *kill=sim->GetWeaponStore().killCredit; nullptr!=kill; kill=kill->Next())
++	{
++		YsString msg;
++		if(0<kill->dat.GetAntiAirScore(msg,sim,sim->GetPlayerObject()))
++		{
++			st[25]+=1.0;
++		}
++		else if(0<kill->dat.GetAntiGroundScore(msg,sim,sim->GetPlayerObject()))
++		{
++			st[26]+=1.0;
++		}
++	}
++	return st;
++}
++
++
+ static FsLazyWindowApplication *appPtr=nullptr;
+ 
+ /* static */ FsLazyWindowApplicationBase *FsLazyWindowApplicationBase::GetApplication(void)
+@@ -953,6 +1083,24 @@ static FsLazyWindowApplication *appPtr=nullptr;
+ 	return appPtr;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++extern "C" int EMSCRIPTEN_KEEPALIVE FrunkFly(char args[])
++{
++	return (nullptr!=appPtr ? appPtr->FrunkFly(args) : 0);
++}
++extern "C" void EMSCRIPTEN_KEEPALIVE FrunkEnd(void)
++{
++	if(nullptr!=appPtr)
++	{
++		appPtr->FrunkEnd();
++	}
++}
++extern "C" const double * EMSCRIPTEN_KEEPALIVE FrunkState(void)
++{
++	return (nullptr!=appPtr ? appPtr->FrunkState() : nullptr);
++}
++#endif
++
+ 
+ 
+ 
+diff --git a/src/ui/fsrunloop.cpp b/src/ui/fsrunloop.cpp
+index bf927b1..091a7ff 100644
+--- a/src/ui/fsrunloop.cpp
++++ b/src/ui/fsrunloop.cpp
+@@ -2369,17 +2369,31 @@ void FsRunLoop::DrawInSimulationMode(void)
+ 
+ void FsRunLoop::EndSimulationMode(void)
+ {
+-#ifdef __EMSCRIPTEN__
+-	// ysflight-web (flight replays): persist the just-finished SOLO flight's recording
+-	// HERE — the canonical end of a regular flight, with the live sim (and its
+-	// per-frame NUMRECOR records) still intact, before PrepareReplaySimulation.
+-	SaveLastReplayForWeb(world);
+-#endif
++	// frunk.store: no recording is saved, and the page says that the flight is over.
+ 	world->PrepareReplaySimulation();
++#ifndef __EMSCRIPTEN__
+ 	if(nullptr!=mainCanvas)
+ 	{
+ 		mainCanvas->OnTerminateSimulation(GetCurrentRunMode());
+ 	}
++#endif
++	ChangeRunMode(YSRUNMODE_MENU);
++}
++
++void FsRunLoop::FrunkCleanUp(void)
++{
++	SetAutoDemoForever(YSFALSE);
++	if(nullptr!=world)
++	{
++		world->TerminateSimulation();
++		world->UnprepareAllTemplate();
++		YsShell::CleanUpVertexPolygonStore();
++	}
++	simState=FsSimulation::FSSIMSTATE_OVER;
++	while(1<runModeStack.GetN())
++	{
++		PopRunMode();
++	}
+ 	ChangeRunMode(YSRUNMODE_MENU);
+ }
+ 
+diff --git a/src/ui/fsrunloop.h b/src/ui/fsrunloop.h
+index 28612f8..3b3b97b 100644
+--- a/src/ui/fsrunloop.h
++++ b/src/ui/fsrunloop.h
+@@ -217,6 +217,10 @@ private:
+ public:
+ 	void ChangeRunMode(RUNMODE runMode);
+ 	void ChangeSimulationState(FsSimulation::FSSIMULATIONSTATE simState);
++
++	/*! frunk.store: ends whatever is running, back in the menu mode, and frees what it had loaded. */
++	void FrunkCleanUp(void);
++	int FrunkSimState(void) const{return (int)simState;}
+ 	void PushRunMode(void);
+ 	void PopRunMode(void);
+ 
+diff --git a/src/vehicle/fsairplaneproperty.cpp b/src/vehicle/fsairplaneproperty.cpp
+index f3207f6..8ba6552 100644
+--- a/src/vehicle/fsairplaneproperty.cpp
++++ b/src/vehicle/fsairplaneproperty.cpp
+@@ -2067,6 +2067,9 @@ void FsAirplaneProperty::CalculateCarrierLanding(const double &dt,const YsArray
+ 		{
+ 			catapultConstant=0.12;
+ 		}
++#ifdef __EMSCRIPTEN__
++		catapultConstant=0.4;  // A firm throw: full throttle is then enough to get off the deck.
++#endif
+ 
+ 		translation=staV*dt;
+ 		accel=catapultConstant*translation;

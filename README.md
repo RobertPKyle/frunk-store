@@ -229,7 +229,7 @@ goes out. Nobody types an X password on the car's screen.
 
 ## Memberships
 
-Most apps are free. Twenty-four come with a monthly plan, Basic ($10) or Full
+Most apps are free. Twenty-five come with a monthly plan, Basic ($10) or Full
 ($25, everything), or with Full for as long as a wallet holds $100 of
 $FRUNK. `apps/_shared/plans.js` has the plans, their prices and apps; the hub's
 `catalog.json` has a matching `"tier"` on each for its chip, and an e2e check
@@ -1433,6 +1433,27 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   code, so `npm run test:bombarena` plays bot matches in node. It held 60 fps with
   Chrome's CPU slowed 4.5 times. Full tier. Not
   yet tried in the car.
+- `apps/flight`: Flight Simulator. YSFLIGHT by Soji Yamakawa (BSD-3-Clause), in
+  its browser version ysflight-web (BSD-2-Clause), compiled to WebAssembly by
+  `npm run build:flight` (`tools/build-flight.mjs`: pinned commits, the patches
+  in `tools/flight`, Emscripten 6.0.0 in Docker; 3.2 MB of wasm and 5.6 MB of
+  data). 88 planes, 16 places by day or night, and 16 challenges: dogfights, air
+  races, missions, landing practice and an air show. The engine isn't in git, so
+  run the build before deploying `apps`.
+  The engine loads once and stays: the page starts, pauses and ends each flight
+  in it and reads the plane's state (`FrunkFly` and `FrunkState` in
+  `ysflight.patch`), so none of the engine's own menus show. The engine sees one
+  made-up controller (`Module.frunkPads`) that the touch stick and throttle, real
+  controllers, phones and the arrow keys all steer. It squares each axis, so the
+  page sends the throttle's square root. `glstate.js` answers the engine's
+  questions about WebGL's state from a kept copy: about 1000 `getParameter`
+  calls a frame took 80% of the time. Two changes to the flying itself: a
+  stronger catapult, as planes fell off the carrier, and a camera close behind
+  the plane. Hawaii has no carrier start, since its start position stands across
+  the deck. Picture: Fast (the default) draws one pixel per CSS pixel, Sharp uses
+  them all. Settings are in localStorage (`flight.*`). `tools/flight/shots.mjs`
+  takes the plane cards' pictures. In the car it ran at 20 to 35 fps at 1575x826
+  (Fast, 28 December 2026). Basic tier. See `apps/flight/NOTICE`.
 - `apps/pokeguess`: Daily Pokémon Guess. Squirdle by Fireblend (Apache
   License 2.0, github.com/Fireblend/squirdle), reworked for the car: guess
   a secret Pokémon in up to 8 tries from hints on its generation, types,
@@ -1543,6 +1564,7 @@ npm run build:scummvm                   # ScummVM engine + free adventures (need
 npm run build:quake                     # Quake engine + LibreQuake (needs Docker); run before deploying apps
 npm run build:openttd                   # OpenTTD engine + its free base sets (needs Docker); run before deploying apps
 npm run build:dos                       # DOSBox engine + the Apogee shareware (needs Docker); run before deploying apps
+npm run build:flight                    # YSFLIGHT engine + its planes and places (needs Docker); run before deploying apps
 npm run build:neverball                 # Neverball engine + its level sets (needs Docker); run before deploying apps
 npm run build:fheroes2                  # fheroes2 engine for Heroes II (needs Docker); run before deploying apps
 npm run build:openarena                 # Quake III engine + OpenArena (needs Docker); run before deploying apps

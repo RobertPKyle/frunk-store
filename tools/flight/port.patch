@@ -1,0 +1,66 @@
+diff --git a/src/port/fssimplewindow/fssimplewindow_emscripten.cpp b/src/port/fssimplewindow/fssimplewindow_emscripten.cpp
+index dba9d10..da59e56 100644
+--- a/src/port/fssimplewindow/fssimplewindow_emscripten.cpp
++++ b/src/port/fssimplewindow/fssimplewindow_emscripten.cpp
+@@ -144,8 +144,19 @@ static int FsKeyCodeFromDomCode(const char code[])
+ // ----------------------------------------------------------------------------
+ // Event queue helpers
+ 
++// frunk.store: the picture is drawn at Module.frunkScale canvas pixels per CSS
++// pixel (the page's Picture setting), so pointer positions are scaled to match.
++static double FrunkScale(void)
++{
++	const double s=EM_ASM_DOUBLE({ return +Module.frunkScale||1; });
++	return (0.25<=s && s<=4.0 ? s : 1.0);
++}
++static double fsCanvasScale=1.0;
++
+ static void PushMouseEvent(int evt,int lb,int mb,int rb,int mx,int my)
+ {
++	mx=(int)((double)mx*fsCanvasScale);
++	my=(int)((double)my*fsCanvasScale);
+ 	if(nMosBufUsed<NEVTBUF)
+ 	{
+ 		mosBuffer[nMosBufUsed].eventType=evt;
+@@ -378,7 +389,7 @@ static EM_BOOL FsTouchCallback(int eventType,const EmscriptenTouchEvent *e,void
+ 	}
+ 	else if((EMSCRIPTEN_EVENT_TOUCHEND==eventType || EMSCRIPTEN_EVENT_TOUCHCANCEL==eventType) && 0==n)
+ 	{
+-		PushMouseEvent(FSMOUSEEVENT_LBUTTONUP,0,0,0,lastKnownMos.mx,lastKnownMos.my);
++		PushMouseEvent(FSMOUSEEVENT_LBUTTONUP,0,0,0,(int)((double)lastKnownMos.mx/fsCanvasScale),(int)((double)lastKnownMos.my/fsCanvasScale));
+ 	}
+ 	else if(EMSCRIPTEN_EVENT_TOUCHMOVE==eventType && 1<=e->numTouches)
+ 	{
+@@ -394,8 +405,9 @@ static void FsResizeCanvasToCssSize(void)
+ 	if(EMSCRIPTEN_RESULT_SUCCESS==emscripten_get_element_css_size(CANVAS_SELECTOR,&cssWid,&cssHei) &&
+ 	   8.0<cssWid && 8.0<cssHei)
+ 	{
+-		winWid=(int)cssWid;
+-		winHei=(int)cssHei;
++		fsCanvasScale=FrunkScale();
++		winWid=(int)(cssWid*fsCanvasScale);
++		winHei=(int)(cssHei*fsCanvasScale);
+ 		emscripten_set_canvas_element_size(CANVAS_SELECTOR,winWid,winHei);
+ 	}
+ }
+@@ -430,8 +442,9 @@ void FsOpenWindow(const FsOpenWindowOption &opt)
+ 	if(EMSCRIPTEN_RESULT_SUCCESS==emscripten_get_element_css_size(CANVAS_SELECTOR,&cssWid,&cssHei) &&
+ 	   8.0<cssWid && 8.0<cssHei)
+ 	{
+-		winWid=(int)cssWid;
+-		winHei=(int)cssHei;
++		fsCanvasScale=FrunkScale();
++		winWid=(int)(cssWid*fsCanvasScale);
++		winHei=(int)(cssHei*fsCanvasScale);
+ 	}
+ 	emscripten_set_canvas_element_size(CANVAS_SELECTOR,winWid,winHei);
+ 
+@@ -443,7 +456,7 @@ void FsOpenWindow(const FsOpenWindowOption &opt)
+ 		attr.alpha=false;
+ 		attr.depth=true;
+ 		attr.stencil=true;
+-		attr.antialias=true;
++		attr.antialias=(0!=EM_ASM_INT({ return Module.frunkSmooth===false?0:1; }));
+ 		// WebGL 2.0 context.  ysgl rewrites its shaders to GLSL ES 3.00 at
+ 		// compile time on an ES3 context (see ysglslutil.c) so the shadow-map
+ 		// depth texture samples correctly, and WebGL2 is the prerequisite for

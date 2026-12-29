@@ -210,6 +210,7 @@
     "cards": { "name": "Kortbord", "tagline": "Hjerterfri, Spades, Euchre og Cribbage mot roboter på tre nivåer, med hint, poengliste og hver hånd lagret, så du fortsetter der du slapp." },
     "pinball": { "name": "Flipperspill", "tagline": "Night Drive, et egendesignet flipperbord: flippere, pop-bumpere, en rampe, en orbit, droppmål, en kickback og multiball med tre kuler. Trykk på venstre eller høyre side av skjermen, eller bruk en kontroller." },
     "bombarena": { "name": "Bombearena", "tagline": "Partyspill på en parkeringsplass: slipp bomber, spreng kasser for å få power-ups, og bli siste bil igjen. Opptil fire spillere med mobiler eller kontrollere, og roboter på de ledige plassene." },
+    "flight": { "name": "Flysimulator", "tagline": "Fly 88 fly, fra en liten Cessna til supersoniske jetfly: ta av fra et hangarskip, fly kappløp gjennom en dal, vinn en luftkamp eller land i tåke. Berøring, kontroller eller mobilen din." },
     "wagon": { "name": "Vogntoget 1848", "tagline": "Led fem nybyggere 3 200 km vestover med oksevogn: kjøp forsyninger, kryss elver, jakt på mat og kom fram før vintersnøen. Berøring eller kontroller." },
     "stockfish": { "name": "Sjakk mot Stockfish", "tagline": "Hele partier mot Stockfish 19, fra et snilt nybegynnernivå til full styrke. Ta tilbake trekk, be om et hint og fortsett der du slapp." },
     "chess": { "name": "Sjakkoppgave", "tagline": "Løs den daglige sjakkoppgaven fra Lichess på skjermen." },

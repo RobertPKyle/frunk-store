@@ -117,6 +117,8 @@ tools/.sopwith-build
 apps/sopwith/engine
 tools/.billiards-build
 apps/billiards/game
+tools/.flight-build
+apps/flight/engine
 spaces/
 youtube/
 facebook/

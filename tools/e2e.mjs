@@ -6710,6 +6710,81 @@ await check('bomb arena plays offline after one visit', async () => {
   }
 });
 
+await check('flight simulator flies by touch, controller and phone, and pauses', async () => {
+  await openFromHub(/^Flight Simulator$/);
+  const frame = () => page.frames().find(f => f.url().includes('/flight/'));
+  const app = appFrame();
+  const stats = () => frame().evaluate(() => window.flightStats());
+  const until = async (what, fn, ms = 30000) => {
+    for (const t = Date.now(); Date.now() - t < ms; await page.waitForTimeout(100)) if (await fn(await stats())) return;
+    throw new Error(`no ${what}: ${JSON.stringify(await stats())}`);
+  };
+  await frame().waitForFunction(() => window.flightStats);
+  await app.locator('#quick button', { hasText: 'Hornet' }).tap();
+  await until('flight ready', s => s.phase === 'ready', 90000);
+  await app.locator('#readyGo').tap();
+  await until('flight', s => s.phase === 'flying' && s.state.time > 0.5);
+  // touch: the stick held to the right, then the throttle's top
+  const stick = await app.locator('#stick').boundingBox();
+  const x = stick.x + stick.width / 2, y = stick.y + stick.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 50, y, { steps: 3 });
+  await until('roll by touch', s => s.mode === 'touch' && s.axes[0] > 0.4);
+  await page.mouse.up();
+  await until('stick back in the middle', s => s.axes[0] === 0);
+  await app.locator('#throttle').click({ position: { x: 30, y: 6 } });
+  await until('afterburner', s => s.throttle > 0.95 && s.state.burning);
+  await page.screenshot({ path: shots + 'flight.png' });
+  // controller: the first press only swaps the controls over
+  await frame().evaluate(carPads);
+  await page.waitForTimeout(300);
+  await frame().evaluate(() => window.press(2));
+  await until('controller mode', s => s.mode === 'pad');
+  if (await app.locator('#touch').isVisible()) throw new Error('the touch controls stayed');
+  await frame().evaluate(() => { for (const p of window.fakePads) p.axes[0] = -0.8; });
+  await until('roll by controller', s => s.axes[0] < -0.4);
+  await frame().evaluate(() => { for (const p of window.fakePads) p.axes[0] = 0; });
+  await frame().evaluate(() => window.press(9));
+  await until('pause by Start', s => s.phase === 'paused' && !s.live);
+  const { time } = (await stats()).state;
+  await page.waitForTimeout(600);
+  if ((await stats()).state.time !== time) throw new Error('time went on while paused');
+  await app.locator('#resume').click();
+  await until('flight after the pause', s => s.phase === 'flying' && s.state.time > time);
+  // a phone, as the hub passes its stick on
+  const phone = a => page.evaluate(a => {
+    const app = document.getElementById('frame');
+    app.contentWindow.postMessage({ frunk: 'pad', pads: [{ b: 0, a, lt: 0, rt: 0 }, null, null, null] }, new URL(app.src).origin);
+  }, a);
+  await frame().evaluate(() => { delete window.fakePads; });
+  for (let i = 0; i < 100 && (await stats()).axes[0] < 0.4; i++) { await phone([0.8, 0, 0, 0]); await page.waitForTimeout(100); }
+  if ((await stats()).axes[0] < 0.4) throw new Error(`the phone's stick did nothing: ${JSON.stringify(await stats())}`);
+  await phone([0, 0, 0, 0]);
+});
+
+await check('flight simulator flies offline after one flight', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 }, hasTouch: true });
+  try {
+    const p = await context.newPage();
+    const fly = async () => {
+      await p.locator('#quick button', { hasText: 'Cessna' }).click();
+      await p.waitForFunction(() => window.flightStats().phase === 'ready', null, { timeout: 90000 });
+      await p.locator('#readyGo').click();
+      await p.waitForFunction(() => window.flightStats().state?.time > 0.3, null, { timeout: 30000 });
+    };
+    await p.goto(`${appsBase}/flight/`);
+    await fly();
+    await untilCached(p, '/flight/', ...['flight.js', 'planes.js', 'glstate.js', 'engine/flight.js', 'engine/flight.wasm', 'engine/flight.data.gz'].map(n => `/flight/${n}`),
+      ...['members.js', 'plans.js', 'qr.js', 'gamepage.js', 'engine.js', 'inputswap.js', 'phonepad.js'].map(n => `/_shared/${n}`));
+    await context.setOffline(true);
+    await p.reload();
+    await fly();
+  } finally {
+    await context.close();
+  }
+});
+
 await check('no console or page errors', async () => {
   // headless Chrome may log a GPU stall warning for readPixels; ignore those
   const real = errors.filter(e => !/GPU stall|swiftshader/i.test(e));

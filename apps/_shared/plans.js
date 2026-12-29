@@ -15,7 +15,7 @@ export const PLANS = {
     name: 'Basic', usd: 10,
     apps: {
       critter: 'Critical Mass', roguerogue: 'Rogue Rogue', sopwith: 'Sopwith', tic80: 'Tiny Games', ascii: 'ASCII Quests', text: 'Text Adventures',
-      puzzles: 'Logic Puzzles', stockfish: 'Chess vs Stockfish', mahjong: 'Mahjong', wagon: 'Wagon Trail 1848', heretic: 'Blasphemer',
+      puzzles: 'Logic Puzzles', stockfish: 'Chess vs Stockfish', mahjong: 'Mahjong', wagon: 'Wagon Trail 1848', heretic: 'Blasphemer', flight: 'Flight Simulator',
     },
   },
   // everything in Basic too

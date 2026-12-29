@@ -1,0 +1,33 @@
+Flight Simulator (apps/flight)
+
+Simulator and its data (engine/)
+  YSFLIGHT, by Soji Yamakawa (CaptainYS, http://www.ysflight.com): the
+  simulator, its planes, places, missions and sounds.
+  License: 3-clause BSD (engine/LICENSE-YSFLIGHT.txt).
+  Source: https://github.com/captainys/YSFLIGHT, commit
+  9318c3b69d890e2bcbb66c5df1437b30423d1c69, and its libraries,
+  https://github.com/captainys/public, commit
+  558e6a4aa7612c09f7e23d42ad3843c8c3f63b12 (2-clause BSD, in each source file).
+  In its browser version, ysflight-web, by the ysflight-web contributors.
+  License: 2-clause BSD (engine/LICENSE-ysflight-web.txt).
+  Source: https://github.com/tomingtoming/ysflight-web, commit
+  75c9e69237af4851e2bf9b32488c2db0c070e756.
+  frunk.store's changes are in engine/ysflight.patch and engine/port.patch
+  (also tools/flight/ in https://github.com/RobertPKyle/frunk-store, whose
+  tools/build-flight.mjs builds the engine): the page starts, ends and restarts
+  flights and reads the plane's state; it has its own windows, so the engine's
+  "center the joystick", "continue?", briefing, result and end-of-flight ones
+  don't show; a closer camera behind the plane, and a stronger catapult; the
+  picture's size follows the page; the Japanese and Chinese texts, the manual
+  and the title pictures are left out; the engine takes its controller from
+  the page instead of the browser.
+  The engine includes Emscripten's OpenAL and WebGL support code (MIT).
+
+Pictures (shots/)
+  Taken in the simulator, for this page.
+
+Page
+  index.html, flight.js, planes.js, glstate.js and icon.svg: by frunk.store.
+
+Not affiliated with or endorsed by YSFLIGHT's author, the ysflight-web
+contributors, or the makers and operators of the aircraft.
