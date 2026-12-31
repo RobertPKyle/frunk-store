@@ -4,7 +4,7 @@
     { "id": "consoles", "apps": ["retro", "arcade", "tic80"] },
     { "id": "shooters", "apps": ["doom", "wolf3d", "duke3d", "quake", "heretic", "rott", "blake", "openarena"] },
     { "id": "platformers", "apps": ["keen1", "keen4", "cosmo", "duke2", "hocus", "supertux", "roguerogue"] },
-    { "id": "arcade", "apps": ["flight", "bombarena", "pinball", "breakout","critter", "sopwith", "neverball", "neverputt", "billiards", "webq3-memecoin", "webq3-surge"] },
+    { "id": "arcade", "apps": ["cableclimb", "flight", "bombarena", "pinball", "breakout","critter", "sopwith", "neverball", "neverputt", "billiards", "webq3-memecoin", "webq3-surge"] },
     { "id": "puzzles", "apps": ["puzzles", "solitaire", "cards", "chess", "stockfish", "mahjong", "pokeguess", "rocks"] },
     { "id": "strategy", "apps": ["openttd", "city", "fheroes2", "blocks", "craft4k", "hoodfellas"] },
     { "id": "adventure", "apps": ["adventure", "text", "ascii", "wagon"] },
@@ -762,6 +762,19 @@
       "path": "/pinball/",
       "icon": "/pinball/icon.svg",
       "added": "2026-12-10",
+      "input": "both",
+      "tags": [
+        "Game",
+        "Offline"
+      ]
+    },
+    {
+      "id": "cableclimb",
+      "name": "Cable Climb",
+      "tagline": "Your battery is flat, so climb: throw the charging cable, reel yourself in, let go and fly up 260 meters of scrap to the charger at the top. Miss, and it's a long way down.",
+      "path": "/cableclimb/",
+      "icon": "/cableclimb/icon.svg",
+      "added": "2026-12-31",
       "input": "both",
       "tags": [
         "Game",

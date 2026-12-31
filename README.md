@@ -1433,6 +1433,25 @@ makes all of this in Stripe and sets everything but `SOLANA_RPC_URL` on Vercel.
   code, so `npm run test:bombarena` plays bot matches in node. It held 60 fps with
   Chrome's CPU slowed 4.5 times. Full tier. Not
   yet tried in the car.
+- `apps/cableclimb`: Cable Climb, written for this site, for playing on a
+  livestream: a small car with a flat battery climbs a 260 m mountain of scrap by
+  throwing its charging cable. Press where it should go, hold to reel in, drag to
+  swing, let go to fly; or aim with a stick and hold a button. Glass refuses the
+  cable, rust lets go of it after a second, tires throw the car back, and a miss
+  can cost a hundred meters. The Climb has no checkpoints; the other mode tows
+  the car back to the last zone's sign. Height, time, falls, the length of a fall
+  as it happens and a bar of the whole mountain are large enough to read through
+  a phone's camera. The climb is saved every two seconds, mid-fall too
+  (`frunk.cableclimb.run.*`), with settings in `frunk.cableclimb.prefs` and
+  records in `frunk.cableclimb.stats`. All of it is this site's own code, art and
+  sound; `sound.js` synthesizes effects and quiet music in the browser, so a
+  stream has no recorded music in it. The physics (`physics.js`: 120 ticks a
+  second, a cable that bends round corners), the mountain (`level.js`) and the
+  rules (`game.js`) have no page code. `npm run test:cableclimb` climbs it with a
+  bot after any change to the mountain, checks that no resting place is a trap,
+  and with `PEOPLE=1` plays hour-long climbs as shaky-handed people
+  (`tools/climb-bot.mjs`) to show how hard it is. It held 60 fps with Chrome's
+  CPU slowed 4.5 times. Free. Not yet tried in the car.
 - `apps/flight`: Flight Simulator. YSFLIGHT by Soji Yamakawa (BSD-3-Clause), in
   its browser version ysflight-web (BSD-2-Clause), compiled to WebAssembly by
   `npm run build:flight` (`tools/build-flight.mjs`: pinned commits, the patches

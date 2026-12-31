@@ -6576,6 +6576,121 @@ await check('pinball plays offline after one visit', async () => {
   }
 });
 
+const climbing = () => page.frames().find(f => f.url().includes('/cableclimb/'));
+const climbUntil = async (what, fn, ms = 10000) => {
+  const read = () => climbing().evaluate(() => window.cableclimb.state());
+  for (const t = Date.now(); Date.now() - t < ms; await page.waitForTimeout(60)) if (fn(await read())) return read();
+  throw new Error(`no ${what}: ${JSON.stringify(await read())}`);
+};
+// the car somewhere on the mountain, at rest unless it's in the air there
+const putCar = (x, y, more = {}) => climbing().evaluate(([x, y, more]) => { const g = window.cableclimb.game; Object.assign(g.car, { x, y, vx: 0, vy: 0 }); Object.assign(g, { high: y, falling: 0 }, more); }, [x, y, more]);
+
+// opened with nothing saved: the start page reads what's kept as it opens
+const freshClimb = async () => {
+  await openFromHub(/^Cable Climb$/);
+  await climbing().evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('frunk.cableclimb.')) localStorage.removeItem(k); });
+  await openFromHub(/^Cable Climb$/);
+};
+
+await check('cable climb throws, swings and flies by touch, and by controller, and pauses', async () => {
+  await freshClimb();
+  const app = appFrame();
+  await app.locator('[data-new=climb]').click();
+  await climbUntil('car at rest', s => s && s.cable === 'off');
+  await page.waitForTimeout(400);
+  // a touch at a place on the mountain, in the frame's own coordinates
+  const touch = (type, x, y, dx = 0) => climbing().evaluate(([type, x, y, dx]) => {
+    const view = document.getElementById('view'), r = view.getBoundingClientRect(), [px, py] = x === null ? window.lastTouch : window.cableclimb.renderer.where(x, y);
+    window.lastTouch = [px, py];
+    view.dispatchEvent(new PointerEvent(type, { clientX: r.left + px + dx, clientY: r.top + py, pointerId: 7, pointerType: 'touch', bubbles: true, cancelable: true }));
+  }, [type, x, y, dx]);
+  await touch('pointerdown', -9.4, 9.6);   // the tire above the start
+  const hung = await climbUntil('cable on the tire', s => s.cable === 'on');
+  await climbUntil('reeling in', s => s.y > hung.y + 1);
+  await touch('pointermove', null, null, 90);
+  await climbUntil('a swing to the right', s => s.x > -9);
+  await touch('pointerup', null, null);
+  await climbUntil('letting go', s => s.cable === 'off');
+  await climbing().evaluate(carPads);
+  await putCar(-4.1, 3.05);
+  await page.waitForTimeout(500);
+  // aim up with the stick, hold A (button 1 on the Tesla copy)
+  await climbing().evaluate(() => { for (const p of window.fakePads) p.axes = [0, -1, 0, 0]; });
+  await page.waitForTimeout(150);
+  await climbing().evaluate(() => window.hold(1, true));
+  await climbUntil('cable up by controller', s => s.cable === 'on' && s.y > 4);
+  // paused while hanging: it's still hanging after, with no button down
+  await climbing().evaluate(() => window.press(9));
+  await climbUntil('pause', s => s.paused);
+  if (!(await app.locator('#pause').isVisible())) throw new Error('no pause sheet');
+  await climbing().evaluate(() => { window.hold(1, false); for (const p of window.fakePads) p.axes = [0, 0, 0, 0]; });
+  const at = await climbing().evaluate(() => window.cableclimb.game.time);
+  await page.waitForTimeout(400);
+  if (await climbing().evaluate(() => window.cableclimb.game.time) !== at) throw new Error('the game ran while paused');
+  await climbing().evaluate(() => window.press(9));
+  await climbUntil('resume', s => !s.paused);
+  await page.waitForTimeout(300);
+  await climbUntil('the cable holding on by itself', s => s.cable === 'on', 100);
+  await climbing().evaluate(() => window.press(1));
+  await climbUntil('a new press letting go', s => s.cable === 'off');
+  await page.screenshot({ path: shots + 'cableclimb.png' });
+});
+
+await check('cable climb counts a fall, keeps the climb over a reload, tows to a checkpoint and can be won', async () => {
+  await freshClimb();
+  let app = appFrame();
+  await app.locator('[data-new=climb]').click();
+  await climbUntil('a game', s => s);
+  await putCar(11.9, 60, { moved: true, best: 60, zone: 1, time: 100 });
+  await climbUntil('the fall counted', s => s.falls === 1 && s.height < 3);
+  if (!/^You fell 5\d m$/.test(await app.locator('#big div').textContent())) throw new Error(`says "${await app.locator('#big div').textContent()}"`);
+  await app.locator('#pauseBtn').click();
+  await app.locator('#quitBtn').click();
+  await openFromHub(/^Cable Climb$/);
+  app = appFrame();
+  const go = app.locator('[data-go=climb]');
+  if (!/^Continue at 0 m, 1:4\d$/.test(await go.textContent())) throw new Error(`button says "${await go.textContent()}"`);
+  await go.click();
+  await climbUntil('the same climb', s => s?.falls === 1 && s.best === 60 && s.zone === 1 && s.time > 100);
+  // to the top
+  await putCar(4, 261);
+  await climbUntil('the win', s => s.won);
+  await app.locator('#over').waitFor({ timeout: 10000 });
+  await app.locator('#doneBtn').click();
+  if (!/^Best time 1:\d\d\. Reached the top once\.$/.test(await app.locator('#recClimb').textContent())) throw new Error(`record says "${await app.locator('#recClimb').textContent()}"`);
+  if (await go.isVisible()) throw new Error('a finished climb is still offered');
+  // checkpoints: a fall ends at the zone's sign
+  await app.locator('[data-new=safe]').click();
+  await climbUntil('a second game', s => s?.mode === 'safe');
+  await putCar(11.9, 60, { moved: true, best: 60, zone: 1 });
+  await climbUntil('the tow to the second sign', s => s.height === 36 && Math.abs(s.x + 7.2) < 0.2);
+});
+
+await check('cable climb plays offline after one visit', async () => {
+  const context = await browser.newContext({ viewport: { width: 773, height: 601 } });
+  try {
+    const p = await context.newPage();
+    await p.goto(`${appsBase}/cableclimb/`);
+    const urls = ['/cableclimb/', '/cableclimb/app.js', '/cableclimb/game.js', '/cableclimb/physics.js', '/cableclimb/level.js', '/cableclimb/render.js',
+      '/cableclimb/sound.js', '/_shared/inputswap.js', '/_shared/padmenu.js', '/_shared/gamepage.js', '/sw-register.js'];
+    for (let tries = 0; ; tries++) {
+      const missing = await p.evaluate(async urls => {
+        const hits = await Promise.all(urls.map(url => caches.match(url)));
+        return urls.filter((_, i) => !hits[i]);
+      }, urls);
+      if (!missing.length) break;
+      if (tries === 120) throw new Error(`not cached: ${missing}`);
+      await p.waitForTimeout(250);
+    }
+    await context.setOffline(true);
+    await p.reload();
+    await p.locator('[data-new=climb]').click();
+    await p.waitForFunction(() => window.cableclimb.state()?.cable === 'off');
+  } finally {
+    await context.close();
+  }
+});
+
 // Several players at once for Bomb Arena: phones as phonepad.js shows them, and
 // a controller as the car lists it (the device and its Tesla copy)
 const partyPads = () => {

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script src="/_shared/phonepad.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Cable Climb</title>
+<style>
+  :root { --bg: #171022; --panel: #221833; --card: #33254a; --line: rgba(255, 255, 255, .14); --text: #fbf7ff; --muted: #b9accb;
+          --green: #46ffa1; --ink: #0d2419; --amber: #ffcf3f; --red: #ff5a68; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; overflow: hidden;
+               -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+  body.padmenu button:focus { outline: 3px solid var(--amber); outline-offset: 2px; }
+  .btn { min-height: 48px; padding: 8px 18px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); white-space: nowrap; font-weight: 600; }
+  .btn.primary { background: var(--green); border-color: transparent; color: var(--ink); font-weight: 800; }
+  .btn.armed { background: #c4503a; border-color: transparent; color: #fff; }
+  [hidden] { display: none !important; }
+
+  /* ---------- start ---------- */
+  #start { display: flex; flex-direction: column; height: 100%; background: linear-gradient(#2a1c40, #171022 60%); }
+  /* left padding keeps clear of the hub's Apps button */
+  header { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 12px 8px 110px; }
+  header h1 { margin: 0; font-size: 18px; font-weight: 700; flex: 1; }
+  .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 6px 16px 24px; touch-action: pan-y; }
+  .hero { display: flex; gap: 18px; align-items: center; max-width: 740px; margin-bottom: 16px; }
+  .hero img { width: 104px; height: 104px; flex: none; border-radius: 24px; }
+  .hero h2 { margin: 0 0 6px; font-size: 30px; line-height: 1.1; font-weight: 800; letter-spacing: -.01em; color: var(--text); text-transform: none; }
+  .hero p { margin: 0; color: #e2d7ef; max-width: 34em; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 740px; }
+  .mode { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
+  .mode h3 { margin: 0; font-size: 19px; font-weight: 800; }
+  .mode p { margin: 0; font-size: 14px; color: var(--muted); }
+  .mode .rec { font-variant-numeric: tabular-nums; color: var(--text); }
+  .mode .row { margin-top: auto; padding-top: 8px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h2 { margin: 22px 2px 8px; font-size: 17px; font-weight: 800; color: var(--text); }
+  .note { font-size: 14px; color: var(--muted); margin: 8px 2px 0; max-width: 60em; }
+  table.keys { border-collapse: collapse; font-size: 14px; color: var(--muted); margin: 4px 2px; }
+  table.keys th, table.keys td { text-align: left; padding: 4px 16px 4px 0; vertical-align: top; }
+  table.keys th { color: var(--text); font-weight: 700; }
+  .things { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; max-width: 740px; font-size: 14px; color: var(--muted); }
+  .things div { display: flex; gap: 10px; align-items: center; }
+  .things b { color: var(--text); }
+  .things i { flex: none; width: 46px; height: 18px; border: 2px solid #140f1f; }
+  .legal { margin-top: 20px; font-size: 12px; color: var(--muted); user-select: text; -webkit-user-select: text; max-width: 62em; }
+  .legal p { margin: 4px 0; }
+  @media (max-width: 560px) { .modes { grid-template-columns: 1fr; } .hero img { width: 76px; height: 76px; } .hero h2 { font-size: 24px; } }
+
+  /* ---------- the game ---------- */
+  #player { position: fixed; inset: 0; background: #171022; touch-action: none; overflow: hidden; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #pauseBtn { position: absolute; left: 112px; top: 8px; min-height: 44px; padding: 6px 16px; border-radius: 12px; background: rgba(20, 15, 31, .72); border: 1px solid var(--line); font-weight: 700; }
+  .hud { position: absolute; pointer-events: none; font-variant-numeric: tabular-nums; text-shadow: 0 2px 0 #140f1f, 0 0 10px rgba(20, 15, 31, .8); }
+  #height { right: 36px; top: 6px; padding: 0 10px 4px; border-radius: 14px; background: rgba(20, 15, 31, .55); font-size: 58px; line-height: 1; font-weight: 800; letter-spacing: -.02em; }
+  #height small { font-size: 26px; margin-left: 4px; }
+  #best { right: 46px; top: 74px; font-size: 18px; font-weight: 700; color: var(--amber); }
+  #run { left: 50%; top: 10px; transform: translateX(-50%); display: flex; gap: 20px; font-size: 20px; font-weight: 700; white-space: nowrap; padding: 4px 14px; border-radius: 12px; background: rgba(20, 15, 31, .55); }
+  #bar { position: absolute; right: 14px; top: 14px; bottom: 14px; width: 12px; border-radius: 6px; background: rgba(20, 15, 31, .72); border: 2px solid #140f1f; pointer-events: none; }
+  #bar i { position: absolute; left: -2px; right: -2px; height: 2px; background: rgba(255, 255, 255, .45); }
+  #bar b { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 4px; background: rgba(255, 207, 63, .5); }
+  #bar u { position: absolute; left: -7px; width: 22px; height: 14px; margin-bottom: -7px; border-radius: 7px; background: #fff; border: 3px solid #140f1f; }
+  #big { left: 0; right: 0; top: 19%; text-align: center; font-weight: 800; line-height: 1.1; }
+  #big div { font-size: 56px; letter-spacing: -.02em; }
+  #big span { display: block; font-size: 21px; font-weight: 700; margin-top: 4px; padding: 0 60px; }
+  #big.fall div { color: var(--red); } #big.good div { color: var(--green); } #big.new div { color: var(--amber); }
+  #hint { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 10px 18px; border-radius: 14px; background: rgba(20, 15, 31, .82); border: 1px solid var(--line); font-size: 18px; font-weight: 700; text-align: center; pointer-events: none; width: max-content; max-width: calc(100% - 90px); }
+
+  @media (orientation: portrait) and (max-width: 640px) {
+    #run { left: 12px; top: 64px; transform: none; font-size: 17px; gap: 14px; }
+    #height { font-size: 46px; } #best { top: 60px; font-size: 16px; } #big div { font-size: 42px; } #big span { font-size: 18px; padding: 0 30px; }
+  }
+
+  /* ---------- overlays ---------- */
+  .overlay { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 64px 16px 16px; background: rgba(15, 10, 24, .78); }
+  .sheet { display: flex; flex-direction: column; gap: 12px; min-width: 300px; max-width: 540px; max-height: 100%; overflow-y: auto; padding: 20px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+  .sheet h2 { margin: 0; font-size: 24px; }
+  .sheet p { margin: 0; color: #e2d7ef; }
+  .sum { border-collapse: collapse; font-size: 17px; font-variant-numeric: tabular-nums; }
+  .sum td { padding: 3px 26px 3px 0; color: var(--muted); }
+  .sum td:last-child { color: var(--text); font-weight: 700; padding-right: 0; }
+</style>
+</head>
+<body>
+<section id="start">
+  <header><h1>Cable Climb</h1></header>
+  <div class="scroll">
+    <div class="hero">
+      <img src="icon.svg" alt="">
+      <div>
+        <h2>The battery's flat. The charger is up there.</h2>
+        <p>Your car can't drive, but its charging cable still works. Throw it, reel yourself in, let go and fly. Climb 260 meters of scrap to the charger at the top, and try not to miss.</p>
+      </div>
+    </div>
+    <div class="modes">
+      <div class="mode">
+        <h3>The Climb</h3>
+        <p>No checkpoints. If you fall, you fall.</p>
+        <p class="rec" id="recClimb"></p>
+        <div class="row">
+          <button class="btn primary" id="continue" data-go="climb" type="button" hidden></button>
+          <button class="btn" data-new="climb" type="button">Start</button>
+        </div>
+      </div>
+      <div class="mode">
+        <h3>With checkpoints</h3>
+        <p>Fall far below a zone you've reached and a tow brings you back to its sign.</p>
+        <p class="rec" id="recSafe"></p>
+        <div class="row">
+          <button class="btn primary" data-go="safe" type="button" hidden></button>
+          <button class="btn" data-new="safe" type="button">Start</button>
+        </div>
+      </div>
+    </div>
+    <h2>Controls</h2>
+    <table class="keys">
+      <tr><th></th><th>Touch or mouse</th><th>Controller</th><th>Keyboard</th></tr>
+      <tr><td>Throw the cable</td><td>Press where it should go</td><td>Aim with a stick, press A or a trigger</td><td>Arrow keys, hold Space</td></tr>
+      <tr><td>Reel in</td><td>Keep holding</td><td>Keep holding</td><td>Keep holding</td></tr>
+      <tr><td>Swing</td><td>Drag left or right</td><td>Left stick left or right</td><td>Left or Right arrow</td></tr>
+      <tr><td>Let cable out</td><td>Drag down</td><td>Left stick down</td><td>Down arrow</td></tr>
+      <tr><td>Fly</td><td>Let go</td><td>Let go</td><td>Let go</td></tr>
+      <tr><td>Pause</td><td>Pause</td><td>Start</td><td>P or Esc</td></tr>
+    </table>
+    <h2>What the cable holds on to</h2>
+    <div class="things">
+      <div><i style="background:#8793aa"></i><span><b>Steel, wood, wrecks</b> hold it for as long as you like.</span></div>
+      <div><i style="background:#1f9be8;border-color:#e9fbff"></i><span><b>Glass</b> doesn't. It's slippery to land on, too.</span></div>
+      <div><i style="background:#c65a1e;border:2px dashed #ffd08a"></i><span><b>Rust</b> breaks after about a second.</span></div>
+      <div><i style="background:#2a2536;border-color:#ff5f8d;border-radius:9px"></i><span><b>Tires</b> hold it, but throw you back.</span></div>
+    </div>
+    <p class="note">Your climb is saved as you go, falls included, so you can close the app and come back to it.</p>
+    <div class="legal">
+      <p>Cable Climb is an original game written for frunk.store. Its art and sounds are made by the browser as you play.</p>
+      <p>Play only while parked.</p>
+    </div>
+  </div>
+</section>
+
+<section id="player" hidden>
+  <canvas id="view"></canvas>
+  <div class="hud" id="run"><span id="clock">0:00</span><span id="falls">Falls 0</span></div>
+  <div class="hud" id="height">0<small>m</small></div>
+  <div class="hud" id="best"></div>
+  <div id="bar" aria-hidden="true"><b></b><u></u></div>
+  <div class="hud" id="big" hidden><div></div><span></span></div>
+  <div id="hint" hidden></div>
+  <button id="pauseBtn" type="button">Pause</button>
+</section>
+
+<section id="pause" class="overlay" hidden aria-labelledby="pauseTitle">
+  <div class="sheet">
+    <h2 id="pauseTitle">Paused</h2>
+    <table class="sum" id="pauseSum"></table>
+    <div class="row">
+      <button class="btn primary" id="resumeBtn" type="button">Resume</button>
+      <button class="btn" id="quitBtn" type="button">Save and quit</button>
+      <button class="btn" id="restartBtn" type="button">Start over</button>
+    </div>
+    <div class="row">
+      <button class="btn" id="soundBtn" type="button"></button>
+      <button class="btn" id="musicBtn" type="button"></button>
+      <button class="btn" id="inputBtn" type="button"></button>
+    </div>
+  </div>
+</section>
+
+<section id="over" class="overlay" hidden aria-labelledby="overTitle">
+  <div class="sheet">
+    <h2 id="overTitle">Plugged in!</h2>
+    <p id="overText"></p>
+    <table class="sum" id="overSum"></table>
+    <div class="row">
+      <button class="btn primary" id="againBtn" type="button">Climb again</button>
+      <button class="btn" id="doneBtn" type="button">Done</button>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="app.js"></script>
+<script src="/sw-register.js"></script>
+</body>
+</html>
